@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+
+.env
+.env.local
+.env.*.local
+
+.DS_Store
+*.log
+
+.opencode/cache/
+.opencode/sessions/
+
+.idea/
+.vscode/

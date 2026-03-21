@@ -1,0 +1,4 @@
+.specify/
+.opencode/command/
+node_modules/
+bun.lock
