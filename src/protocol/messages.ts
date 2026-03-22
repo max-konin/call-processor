@@ -1,91 +1,106 @@
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
+import { ProtocolError } from "./errors"
 
-export const SessionStartSchema = Schema.Struct({
+export const SessionStartMessage = Schema.Struct({
   type: Schema.Literal("session-start"),
-  sessionId: Schema.String
+  sessionId: Schema.optional(Schema.String)
 })
 
-export const AudioChunkSchema = Schema.Struct({
+export const AudioChunkMessage = Schema.Struct({
   type: Schema.Literal("audio-chunk"),
-  sessionId: Schema.String,
-  audioBase64: Schema.String
+  data: Schema.String
 })
 
-export const VadStartSchema = Schema.Struct({
-  type: Schema.Literal("vad-start"),
-  sessionId: Schema.String
+export const InterruptMessage = Schema.Struct({
+  type: Schema.Literal("interrupt")
 })
 
-export const VadEndSchema = Schema.Struct({
-  type: Schema.Literal("vad-end"),
-  sessionId: Schema.String
+export const SessionEndMessage = Schema.Struct({
+  type: Schema.Literal("session-end")
 })
 
-export const BargeInSchema = Schema.Struct({
-  type: Schema.Literal("barge-in"),
-  sessionId: Schema.String
-})
-
-export const ClientMessageSchema = Schema.Union(
-  SessionStartSchema,
-  AudioChunkSchema,
-  VadStartSchema,
-  VadEndSchema,
-  BargeInSchema
-)
-
-export type ClientMessage = typeof ClientMessageSchema.Type
-
-export const SessionAckSchema = Schema.Struct({
+export const SessionAckMessage = Schema.Struct({
   type: Schema.Literal("session-ack"),
   sessionId: Schema.String
 })
 
-export const TranscriptSchema = Schema.Struct({
-  type: Schema.Literal("transcript"),
-  sessionId: Schema.String,
+export const UserTranscriptMessage = Schema.Struct({
+  type: Schema.Literal("user-transcript"),
   text: Schema.String,
   isFinal: Schema.Boolean
 })
 
-export const AssistantThinkingSchema = Schema.Struct({
-  type: Schema.Literal("assistant-thinking"),
-  sessionId: Schema.String
+export const AssistantTranscriptMessage = Schema.Struct({
+  type: Schema.Literal("assistant-transcript"),
+  text: Schema.String
 })
 
-export const TtsStartSchema = Schema.Struct({
-  type: Schema.Literal("tts-start"),
-  sessionId: Schema.String,
-  utteranceId: Schema.String
+export const AssistantAudioMessage = Schema.Struct({
+  type: Schema.Literal("assistant-audio"),
+  data: Schema.String
 })
 
-export const TtsChunkSchema = Schema.Struct({
-  type: Schema.Literal("tts-chunk"),
-  sessionId: Schema.String,
-  utteranceId: Schema.String,
-  audioBase64: Schema.String
+export const AssistantAudioEndMessage = Schema.Struct({
+  type: Schema.Literal("assistant-audio-end")
 })
 
-export const TtsStopSchema = Schema.Struct({
-  type: Schema.Literal("tts-stop"),
-  sessionId: Schema.String,
-  utteranceId: Schema.String
-})
-
-export const ErrorSchema = Schema.Struct({
+export const ErrorMessage = Schema.Struct({
   type: Schema.Literal("error"),
-  sessionId: Schema.String,
+  code: Schema.String,
   message: Schema.String
 })
 
-export const ServerMessageSchema = Schema.Union(
-  SessionAckSchema,
-  TranscriptSchema,
-  AssistantThinkingSchema,
-  TtsStartSchema,
-  TtsChunkSchema,
-  TtsStopSchema,
-  ErrorSchema
+export const SessionResumedMessage = Schema.Struct({
+  type: Schema.Literal("session-resumed"),
+  sessionId: Schema.String
+})
+
+export const SessionExpiredMessage = Schema.Struct({
+  type: Schema.Literal("session-expired"),
+  reason: Schema.String
+})
+
+export const ClientMessage = Schema.Union(
+  SessionStartMessage,
+  AudioChunkMessage,
+  InterruptMessage,
+  SessionEndMessage
 )
 
-export type ServerMessage = typeof ServerMessageSchema.Type
+export const ServerMessage = Schema.Union(
+  SessionAckMessage,
+  UserTranscriptMessage,
+  AssistantTranscriptMessage,
+  AssistantAudioMessage,
+  AssistantAudioEndMessage,
+  ErrorMessage,
+  SessionResumedMessage,
+  SessionExpiredMessage
+)
+
+export type SessionStartMessage = typeof SessionStartMessage.Type
+export type AudioChunkMessage = typeof AudioChunkMessage.Type
+export type InterruptMessage = typeof InterruptMessage.Type
+export type SessionEndMessage = typeof SessionEndMessage.Type
+
+export type SessionAckMessage = typeof SessionAckMessage.Type
+export type UserTranscriptMessage = typeof UserTranscriptMessage.Type
+export type AssistantTranscriptMessage = typeof AssistantTranscriptMessage.Type
+export type AssistantAudioMessage = typeof AssistantAudioMessage.Type
+export type AssistantAudioEndMessage = typeof AssistantAudioEndMessage.Type
+export type ErrorMessage = typeof ErrorMessage.Type
+export type SessionResumedMessage = typeof SessionResumedMessage.Type
+export type SessionExpiredMessage = typeof SessionExpiredMessage.Type
+
+export type ClientMessage = typeof ClientMessage.Type
+export type ServerMessage = typeof ServerMessage.Type
+
+export const validateClientMessage = (
+  input: unknown
+): Effect.Effect<ClientMessage, ProtocolError> =>
+  Schema.decodeUnknown(ClientMessage)(input).pipe(
+    Effect.mapError(
+      (error) =>
+        new ProtocolError({ message: `Invalid client message: ${String(error)}`, raw: input })
+    )
+  )

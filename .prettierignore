@@ -1,4 +1,10 @@
 .specify/
 .opencode/command/
 node_modules/
+dist/
+build/
+coverage/
 bun.lock
+package-lock.json
+yarn.lock
+pnpm-lock.yaml

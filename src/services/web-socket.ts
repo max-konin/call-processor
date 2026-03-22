@@ -11,5 +11,9 @@ export class WebSocketTransport extends Context.Tag("WebSocketTransport")<
 >() {}
 
 export const WebSocketLive = Layer.succeed(WebSocketTransport, {
-  send: () => Effect.void
+  send: (sessionId) =>
+    Effect.void.pipe(
+      Effect.annotateLogs("service", "WebSocketTransport"),
+      Effect.annotateLogs("sessionId", sessionId)
+    )
 })

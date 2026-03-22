@@ -21,6 +21,19 @@ Sync Impact Report
   - verified aligned: README.md
   - verified aligned: PDR.md
 - Follow-up TODOs: None
+
+Amendment: 1.0.0 -> 2.0.0 (2026-03-22)
+- Rationale: PDR adopts OpenAI Realtime API as single provider for STT, LLM, and TTS,
+  replacing the previous multi-provider architecture (Deepgram STT + OpenAI LLM + ElevenLabs TTS).
+  This is an incompatible governance change (provider constraint redefined) -> MAJOR bump.
+- Impacted sections:
+  - Technology Stack Constraints: replaced multi-provider mandate with single-provider mandate
+  - I. Effect-First Architecture: updated provider list in example parenthetical
+- Migration actions:
+  - Existing Deepgram, ElevenLabs, and separate OpenAI services will be replaced by
+    RealtimeAgent/RealtimeSession Effect service wrappers in 001-core-services.
+  - AppConfig will be simplified to remove Deepgram/ElevenLabs keys.
+  - LiveLayer will be recomposed with new service set.
 -->
 
 # call-processor-effects Constitution
@@ -30,8 +43,8 @@ Sync Impact Report
 ### I. Effect-First Architecture
 All production features MUST be implemented through Effect services using Context Tags and
 Layers. Direct provider SDK calls inside route handlers or orchestration handlers are
-prohibited. Every external provider integration (Deepgram, OpenAI, ElevenLabs) MUST have a
-layered service boundary that can be substituted in tests.
+prohibited. Every external provider integration (OpenAI Realtime) MUST have a layered service
+boundary that can be substituted in tests.
 
 Rationale: this guarantees composability, test isolation, and structured lifecycle control in
 real-time flows.
@@ -73,8 +86,9 @@ cleanup of concurrent fibers.
 
 - Runtime MUST be Bun.
 - Core orchestration MUST use `effect`, `@effect/platform`, and `@effect/platform-bun`.
-- STT MUST use Deepgram, TTS MUST use ElevenLabs, and LLM MUST use OpenAI via
-  `@effect/ai-openai` unless a constitution amendment authorizes a provider change.
+- Voice provider MUST be OpenAI Realtime API via `@openai/agents` + `@openai/agents/realtime`,
+  serving as the single provider for STT, LLM, and TTS unless a constitution amendment
+  authorizes a provider change.
 - New files and directories MUST use `kebab-case`.
 - Tests MUST be co-located with implementation modules and MUST NOT be placed in a top-level
   `test/` directory.
@@ -105,4 +119,4 @@ Amendment process:
 - Compliance review MUST occur in every plan and pull request review, verifying explicit
   alignment with the five core principles.
 
-**Version**: 1.0.0 | **Ratified**: 2026-03-21 | **Last Amended**: 2026-03-21
+**Version**: 2.0.0 | **Ratified**: 2026-03-21 | **Last Amended**: 2026-03-22

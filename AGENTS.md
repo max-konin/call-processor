@@ -29,7 +29,7 @@ This project builds a real-time AI voice assistant using Bun and Effect.
 - Use Effect Schema for all wire protocol message validation.
 - Keep provider API keys server-side only.
 - Handle barge-in as a first-class scenario.
-- Only `Effect.log` for logging. No `console.log`. Structured format: `{ service, event, sessionId }`.
+- Only `Effect.log` for logging. No `console.log`. Put contextual fields in log annotations (for example `service`, `sessionId`) via `Effect.annotateLogs(...)`; keep message payload focused on event data.
 - Never log audio payloads or raw base64 content.
 
 ## Effect testing approach
@@ -49,6 +49,9 @@ This project builds a real-time AI voice assistant using Bun and Effect.
 5. `/speckit.implement`
 
 ## Active Technologies
+
+- TypeScript 5.9 (strict) on Bun runtime + `effect` ^3.21, `@effect/platform` ^0.96, `@effect/platform-bun` ^0.89, `@effect/schema` ^0.75, `@openai/agents` ^0.7 + `@openai/agents/realtime`, `zod` ^3 (peer dep) (001-core-services)
+- N/A — in-memory session state only (001-core-services)
 
 - TypeScript (strict) on Bun runtime + `effect`, `@effect/platform`, `@effect/platform-bun`, `@effect/schema`, `@openai/agents`, `zod`
 - In-memory session state only; no persistence after session completion.
