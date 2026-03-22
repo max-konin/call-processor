@@ -49,6 +49,7 @@ This project builds a real-time AI voice assistant using Bun and Effect.
 5. `/speckit.implement`
 
 ## Active Technologies
+- In-memory only (`SessionManager` registry + transcript map), reset on process restar (002-server-integration)
 
 - TypeScript 5.9 (strict) on Bun runtime + `effect` ^3.21, `@effect/platform` ^0.96, `@effect/platform-bun` ^0.89, `@effect/schema` ^0.75, `@openai/agents` ^0.7 + `@openai/agents/realtime`, `zod` ^3 (peer dep) (001-core-services)
 - N/A — in-memory session state only (001-core-services)
