@@ -1,5 +1,6 @@
 import { Effect } from "effect"
+import { startHttpServer } from "./server/start-http-server"
 
-const program = Effect.log("call-processor-effects bootstrap complete")
-
-Effect.runFork(program)
+if (import.meta.main) {
+  void Effect.runPromise(startHttpServer)
+}

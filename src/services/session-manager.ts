@@ -7,6 +7,7 @@ export type SessionStatus = "active" | "disconnected"
 
 export interface SessionInfo {
   readonly sessionId: string
+  readonly clientId: string | null
   readonly createdAt: number
   readonly status: SessionStatus
 }
@@ -20,6 +21,13 @@ export interface SessionEntry extends SessionInfo {
 export interface SessionManagerService {
   readonly create: (clientId: string) => Effect.Effect<SessionInfo, SessionCreateError>
   readonly get: (sessionId: string) => Effect.Effect<SessionInfo, SessionNotFoundError>
+  readonly getRealtimeSession: (
+    sessionId: string
+  ) => Effect.Effect<RealtimeSession<unknown>, SessionNotFoundError>
+  readonly bindClient: (
+    sessionId: string,
+    clientId: string
+  ) => Effect.Effect<void, SessionNotFoundError>
   readonly resume: (sessionId: string) => Effect.Effect<SessionInfo, SessionExpiredError>
   readonly destroy: (sessionId: string) => Effect.Effect<void>
   readonly onClientDisconnect: (sessionId: string) => Effect.Effect<void>
@@ -36,6 +44,7 @@ export interface SessionManagerOptions {
 
 const toInfo = (entry: SessionEntry): SessionInfo => ({
   sessionId: entry.sessionId,
+  clientId: entry.clientId,
   createdAt: entry.createdAt,
   status: entry.status
 })
@@ -66,6 +75,7 @@ export const makeSessionManagerLayer = (
           const createdAt = Date.now()
           const entry: SessionEntry = {
             sessionId,
+            clientId,
             createdAt,
             status: "active",
             realtimeSession,
@@ -93,6 +103,40 @@ export const makeSessionManagerLayer = (
           }
 
           return toInfo(entry)
+        })
+
+      const getRealtimeSession: SessionManagerService["getRealtimeSession"] = (sessionId) =>
+        Effect.gen(function* () {
+          const sessions = yield* Ref.get(sessionsRef)
+          const entry = sessions.get(sessionId)
+          if (!entry) {
+            return yield* Effect.fail(new SessionNotFoundError({ sessionId }))
+          }
+
+          return entry.realtimeSession
+        })
+
+      const bindClient: SessionManagerService["bindClient"] = (sessionId, clientId) =>
+        Effect.gen(function* () {
+          const updated = yield* Ref.modify(sessionsRef, (sessions) => {
+            const current = sessions.get(sessionId)
+            if (!current) {
+              return [null, sessions] as const
+            }
+
+            const next = new Map(sessions)
+            next.set(sessionId, {
+              ...current,
+              clientId
+            })
+            return [true, next] as const
+          })
+
+          if (!updated) {
+            return yield* Effect.fail(new SessionNotFoundError({ sessionId }))
+          }
+
+          yield* logSessionEvent("session.client.bound", sessionId, { clientId })
         })
 
       const destroy: SessionManagerService["destroy"] = (sessionId) =>
@@ -216,6 +260,8 @@ export const makeSessionManagerLayer = (
       return {
         create,
         get,
+        getRealtimeSession,
+        bindClient,
         resume,
         destroy,
         onClientDisconnect

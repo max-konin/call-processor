@@ -23,7 +23,10 @@ const makeRealtimeAgentMock = () => {
       Effect.sync(() => {
         session.close()
         closeCalls += 1
-      })
+      }),
+    sendAudioChunk: () => Effect.void,
+    interrupt: () => Effect.void,
+    subscribe: () => Effect.succeed(() => void 0)
   }
 
   return {
@@ -49,6 +52,8 @@ describe("SessionManager", () => {
     expect(a.sessionId).not.toBe(b.sessionId)
     expect(a.status).toBe("active")
     expect(b.status).toBe("active")
+    expect(a.clientId).toBe("client-a")
+    expect(b.clientId).toBe("client-b")
   })
 
   it("create stores session in registry and get returns it", async () => {
@@ -275,5 +280,32 @@ describe("SessionManager", () => {
     if (Either.isLeft(getResult)) {
       expect(getResult.left._tag).toBe("SessionNotFoundError")
     }
+  })
+
+  it("bindClient reassigns a session to a new client id", async () => {
+    const mock = makeRealtimeAgentMock()
+
+    const program = Effect.gen(function* () {
+      const manager = yield* SessionManager
+      const created = yield* manager.create("client-a")
+      yield* manager.bindClient(created.sessionId, "client-b")
+      return yield* manager.get(created.sessionId)
+    }).pipe(Effect.provide(withSessionManager(mock.service)))
+
+    const session = await Effect.runPromise(program)
+    expect(session.clientId).toBe("client-b")
+  })
+
+  it("getRealtimeSession returns active session handle", async () => {
+    const mock = makeRealtimeAgentMock()
+
+    const program = Effect.gen(function* () {
+      const manager = yield* SessionManager
+      const created = yield* manager.create("client-a")
+      return yield* manager.getRealtimeSession(created.sessionId)
+    }).pipe(Effect.provide(withSessionManager(mock.service)))
+
+    const realtimeSession = await Effect.runPromise(program)
+    expect(realtimeSession).toBeDefined()
   })
 })

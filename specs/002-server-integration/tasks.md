@@ -22,8 +22,8 @@ description: "Task list for Phase 2 server integration"
 **Purpose**: Prepare test fixtures and runtime wiring skeleton for Phase 2 work.
 
 - [ ] T001 Create Phase 2 websocket integration test plan notes in `specs/002-server-integration/quickstart.md`
-- [ ] T002 [P] Add websocket fake peer helpers and event fixture builders in `src/testing/helpers.ts`
-- [ ] T003 [P] Add top-level server integration test scaffold for websocket lifecycle in `src/index.test.ts`
+- [x] T002 [P] Add websocket fake peer helpers and event fixture builders in `src/testing/helpers.ts`
+- [x] T003 [P] Add top-level server integration test scaffold for websocket lifecycle in `src/index.test.ts`
 
 ---
 
@@ -33,15 +33,15 @@ description: "Task list for Phase 2 server integration"
 
 **CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T004 Add fail-first protocol validation tests for invalid websocket payloads in `src/protocol/messages.test.ts`
-- [ ] T005 Implement runtime error-code mapping for websocket and provider failures in `src/protocol/errors.ts`
-- [ ] T006 [P] Add transcript store service interface and live layer wiring in `src/services/transcript-store.ts`
-- [ ] T007 [P] Add fail-first transcript store unit tests for append/list ordering in `src/services/transcript-store.test.ts`
-- [ ] T008 Extend session binding model for clientId/sessionId association and resume races in `src/services/session-manager.ts`
-- [ ] T009 Add fail-first tests for single-winner resume race and disconnect timer handling in `src/services/session-manager.test.ts`
-- [ ] T010 Replace websocket transport stub with connection registry + typed send helpers in `src/services/web-socket.ts`
-- [ ] T011 Add fail-first transport tests for connection binding, isolation, and safe cleanup in `src/services/web-socket.test.ts`
-- [ ] T012 Compose TranscriptStore and websocket transport layers into runtime wiring in `src/layers/live.ts`
+- [x] T004 Add fail-first protocol validation tests for invalid websocket payloads in `src/protocol/messages.test.ts`
+- [x] T005 Implement runtime error-code mapping for websocket and provider failures in `src/protocol/errors.ts`
+- [x] T006 [P] Add transcript store service interface and live layer wiring in `src/services/transcript-store.ts`
+- [x] T007 [P] Add fail-first transcript store unit tests for append/list ordering in `src/services/transcript-store.test.ts`
+- [x] T008 Extend session binding model for clientId/sessionId association and resume races in `src/services/session-manager.ts`
+- [x] T009 Add fail-first tests for single-winner resume race and disconnect timer handling in `src/services/session-manager.test.ts`
+- [x] T010 Replace websocket transport stub with connection registry + typed send helpers in `src/services/web-socket.ts`
+- [x] T011 Add fail-first transport tests for connection binding, isolation, and safe cleanup in `src/services/web-socket.test.ts`
+- [x] T012 Compose TranscriptStore and websocket transport layers into runtime wiring in `src/layers/live.ts`
 
 **Checkpoint**: Foundation ready - user story implementation can now begin.
 
@@ -55,18 +55,18 @@ description: "Task list for Phase 2 server integration"
 
 ### Tests for User Story 1 (REQUIRED) ⚠️
 
-- [ ] T013 [P] [US1] Add fail-first server routing integration test for `session-start` -> `session-ack` flow in `src/index.test.ts`
-- [ ] T014 [P] [US1] Add fail-first server routing integration test for ordered `audio-chunk` forwarding in `src/index.test.ts`
-- [ ] T015 [P] [US1] Add fail-first isolation integration test for concurrent session event separation in `src/index.test.ts`
+- [x] T013 [P] [US1] Add fail-first server routing integration test for `session-start` -> `session-ack` flow in `src/index.test.ts`
+- [x] T014 [P] [US1] Add fail-first server routing integration test for ordered `audio-chunk` forwarding in `src/index.test.ts`
+- [x] T015 [P] [US1] Add fail-first isolation integration test for concurrent session event separation in `src/index.test.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T016 [US1] Implement websocket session-start handling and client/session binding in `src/index.ts`
-- [ ] T017 [US1] Implement inbound `audio-chunk` routing from websocket to bound realtime session in `src/index.ts`
-- [ ] T018 [US1] Implement outbound assistant audio forwarding and explicit `assistant-audio-end` emission in `src/index.ts`
-- [ ] T019 [US1] Add structured lifecycle/event logging annotations for routing path in `src/index.ts`
-- [ ] T020 [US1] Expose realtime event subscription hooks required for routing in `src/services/realtime-agent.ts`
-- [ ] T021 [US1] Add realtime-agent unit tests for event forwarding and ordered emission assumptions in `src/services/realtime-agent.test.ts`
+- [x] T016 [US1] Implement websocket session-start handling and client/session binding in `src/index.ts`
+- [x] T017 [US1] Implement inbound `audio-chunk` routing from websocket to bound realtime session in `src/index.ts`
+- [x] T018 [US1] Implement outbound assistant audio forwarding and explicit `assistant-audio-end` emission in `src/index.ts`
+- [x] T019 [US1] Add structured lifecycle/event logging annotations for routing path in `src/index.ts`
+- [x] T020 [US1] Expose realtime event subscription hooks required for routing in `src/services/realtime-agent.ts`
+- [x] T021 [US1] Add realtime-agent unit tests for event forwarding and ordered emission assumptions in `src/services/realtime-agent.test.ts`
 
 **Checkpoint**: User Story 1 is fully functional and independently testable.
 
@@ -80,16 +80,16 @@ description: "Task list for Phase 2 server integration"
 
 ### Tests for User Story 2 (REQUIRED) ⚠️
 
-- [ ] T022 [P] [US2] Add fail-first integration test that partial transcripts are never sent to clients in `src/index.test.ts`
-- [ ] T023 [P] [US2] Add fail-first transcript persistence test for final-only append behavior in `src/services/transcript-store.test.ts`
+- [x] T022 [P] [US2] Add fail-first integration test that partial transcripts are never sent to clients in `src/index.test.ts`
+- [x] T023 [P] [US2] Add fail-first transcript persistence test for final-only append behavior in `src/services/transcript-store.test.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T024 [US2] Implement provider transcript event filtering to final-only server messages in `src/index.ts`
-- [ ] T025 [US2] Append finalized user and assistant transcripts to store on emit in `src/index.ts`
-- [ ] T026 [US2] Enforce non-empty final transcript writes and chronological ordering in `src/services/transcript-store.ts`
-- [ ] T027 [US2] Ensure transcript store retention lifetime semantics are explicit in service documentation comments in `src/services/transcript-store.ts`
-- [ ] T028 [US2] Add debug-level transcript event logging without raw audio payloads in `src/index.ts`
+- [x] T024 [US2] Implement provider transcript event filtering to final-only server messages in `src/index.ts`
+- [x] T025 [US2] Append finalized user and assistant transcripts to store on emit in `src/index.ts`
+- [x] T026 [US2] Enforce non-empty final transcript writes and chronological ordering in `src/services/transcript-store.ts`
+- [x] T027 [US2] Ensure transcript store retention lifetime semantics are explicit in service documentation comments in `src/services/transcript-store.ts`
+- [x] T028 [US2] Add debug-level transcript event logging without raw audio payloads in `src/index.ts`
 
 **Checkpoint**: User Stories 1 and 2 both function independently with final-only transcript guarantees.
 
@@ -103,15 +103,15 @@ description: "Task list for Phase 2 server integration"
 
 ### Tests for User Story 3 (REQUIRED) ⚠️
 
-- [ ] T029 [P] [US3] Add fail-first integration test for explicit `interrupt` message behavior in `src/index.test.ts`
-- [ ] T030 [P] [US3] Add fail-first integration test for provider interruption event mapping in `src/index.test.ts`
+- [x] T029 [P] [US3] Add fail-first integration test for explicit `interrupt` message behavior in `src/index.test.ts`
+- [x] T030 [P] [US3] Add fail-first integration test for provider interruption event mapping in `src/index.test.ts`
 
 ### Implementation for User Story 3
 
-- [ ] T031 [US3] Implement websocket `interrupt` message handling to cancel in-progress responses in `src/index.ts`
-- [ ] T032 [US3] Implement deterministic playback-stop signaling on interruption in `src/index.ts`
-- [ ] T033 [US3] Extend realtime-agent event mapping for interruption/cancel events in `src/services/realtime-agent.ts`
-- [ ] T034 [US3] Add interruption-focused unit coverage for cancel-path edge cases in `src/services/realtime-agent.test.ts`
+- [x] T031 [US3] Implement websocket `interrupt` message handling to cancel in-progress responses in `src/index.ts`
+- [x] T032 [US3] Implement deterministic playback-stop signaling on interruption in `src/index.ts`
+- [x] T033 [US3] Extend realtime-agent event mapping for interruption/cancel events in `src/services/realtime-agent.ts`
+- [x] T034 [US3] Add interruption-focused unit coverage for cancel-path edge cases in `src/services/realtime-agent.test.ts`
 
 **Checkpoint**: User Story 3 is independently testable and does not regress US1/US2 behavior.
 
@@ -125,16 +125,16 @@ description: "Task list for Phase 2 server integration"
 
 ### Tests for User Story 4 (REQUIRED) ⚠️
 
-- [ ] T035 [P] [US4] Add fail-first integration test for reconnect within window returning `session-resumed` in `src/index.test.ts`
-- [ ] T036 [P] [US4] Add fail-first integration test for reconnect after timeout returning `session-expired` in `src/index.test.ts`
-- [ ] T037 [P] [US4] Add fail-first integration test for unrecoverable provider disconnect handling in `src/index.test.ts`
+- [x] T035 [P] [US4] Add fail-first integration test for reconnect within window returning `session-resumed` in `src/index.test.ts`
+- [x] T036 [P] [US4] Add fail-first integration test for reconnect after timeout returning `session-expired` in `src/index.test.ts`
+- [x] T037 [P] [US4] Add fail-first integration test for unrecoverable provider disconnect handling in `src/index.test.ts`
 
 ### Implementation for User Story 4
 
-- [ ] T038 [US4] Implement websocket close handling and delayed cleanup handoff to session manager in `src/index.ts`
-- [ ] T039 [US4] Implement session resume flow and single-winner resume response signaling in `src/index.ts`
-- [ ] T040 [US4] Implement unrecoverable provider failure path (`error` + optional `assistant-audio-end` + teardown) in `src/index.ts`
-- [ ] T041 [US4] Add session-manager updates for resume arbitration hooks used by server wiring in `src/services/session-manager.ts`
+- [x] T038 [US4] Implement websocket close handling and delayed cleanup handoff to session manager in `src/index.ts`
+- [x] T039 [US4] Implement session resume flow and single-winner resume response signaling in `src/index.ts`
+- [x] T040 [US4] Implement unrecoverable provider failure path (`error` + optional `assistant-audio-end` + teardown) in `src/index.ts`
+- [x] T041 [US4] Add session-manager updates for resume arbitration hooks used by server wiring in `src/services/session-manager.ts`
 
 **Checkpoint**: All user stories are independently functional and protocol-complete for Phase 2 scope.
 

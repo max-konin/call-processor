@@ -78,8 +78,13 @@ class MockTransport extends EventEmitter {
   }
 }
 
-class MockSession {
-  constructor(private readonly transport: MockTransport) {}
+class MockSession extends EventEmitter {
+  sentAudio: Array<string> = []
+  interruptCalls = 0
+
+  constructor(private readonly transport: MockTransport) {
+    super()
+  }
 
   connect(options: RealtimeSessionConnectOptions): Promise<void> {
     void options
@@ -88,6 +93,14 @@ class MockSession {
 
   close(): void {
     this.transport.close()
+  }
+
+  sendAudioChunk(data: string): void {
+    this.sentAudio.push(data)
+  }
+
+  interrupt(): void {
+    this.interruptCalls += 1
   }
 }
 
@@ -135,5 +148,70 @@ describe("RealtimeAgentService", () => {
     await Effect.runPromise(service.destroySession(session))
 
     expect(transport.closeCalls).toBe(1)
+  })
+
+  it("sendAudioChunk and interrupt call session controls", async () => {
+    const transport = new MockTransport()
+    const session = new MockSession(transport)
+    const service = makeRealtimeAgentService({
+      openAiApiKey: "test-key",
+      transportFactory: () => transport as unknown as RealtimeTransportLayer,
+      sessionFactory: () => session as unknown as RealtimeSession<unknown>
+    })
+
+    const connected = await Effect.runPromise(service.createSession("session-1"))
+    await Effect.runPromise(service.sendAudioChunk(connected, "chunk-a"))
+    await Effect.runPromise(service.interrupt(connected))
+
+    expect(session.sentAudio).toEqual(["chunk-a"])
+    expect(session.interruptCalls).toBe(1)
+  })
+
+  it("subscribe maps provider events into server-side session events", async () => {
+    const transport = new MockTransport()
+    const session = new MockSession(transport)
+    const service = makeRealtimeAgentService({
+      openAiApiKey: "test-key",
+      transportFactory: () => transport as unknown as RealtimeTransportLayer,
+      sessionFactory: () => session as unknown as RealtimeSession<unknown>
+    })
+
+    const connected = await Effect.runPromise(service.createSession("session-1"))
+    const events: Array<{ type: string }> = []
+
+    const unsubscribe = await Effect.runPromise(
+      service.subscribe(connected, (event) =>
+        Effect.sync(() => {
+          events.push(event)
+        })
+      )
+    )
+
+    session.emit("assistant_audio", { data: "audio-1" })
+    session.emit("response.audio.delta", { delta: "audio-2" })
+    session.emit("assistant_transcript_final", { text: "hello" })
+    session.emit("response.text.final", { text: "hello-again" })
+    session.emit("user_transcript_final", { text: "hi" })
+    session.emit("input_audio_transcription.final", { text: "hi-again" })
+    session.emit("response_cancelled", {})
+    session.emit("response.completed", {})
+    session.emit("provider_unrecoverable", { text: "down" })
+    session.emit("transport.error", { text: "down-2" })
+
+    await Effect.runPromise(Effect.sleep("10 millis"))
+    unsubscribe()
+
+    expect(events.map((event) => event.type)).toEqual([
+      "assistant-audio",
+      "assistant-audio",
+      "assistant-transcript-final",
+      "assistant-transcript-final",
+      "user-transcript-final",
+      "user-transcript-final",
+      "assistant-audio-end",
+      "assistant-audio-end",
+      "provider-unrecoverable",
+      "provider-unrecoverable"
+    ])
   })
 })
