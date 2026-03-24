@@ -50,6 +50,8 @@ This project builds a real-time AI voice assistant using Bun and Effect.
 5. `/speckit.implement`
 
 ## Active Technologies
+- TypeScript 5.9 (strict), Bun runtime + `effect` ^3.21, `@effect/platform` ^0.96, `@effect/platform-bun` ^0.89, `@effect/schema` ^0.75, `@openai/agents-realtime` ^0.7 (004-save-session-audio)
+- Local filesystem (per-session folder + inbound/outbound audio files + lightweight metadata) (004-save-session-audio)
 
 - In-memory only (`SessionManager` registry + transcript map), reset on process restar (002-server-integration)
 - TypeScript 5.9 (strict) on Bun runtime for server; vanilla JavaScript (ES2022+) for browser clien + `effect` ^3.21, `@effect/platform` ^0.96, `@effect/platform-bun` ^0.89, `@effect/schema` ^0.75, `@openai/agents` ^0.7 (server); Web Audio API, getUserMedia, WebSocket (browser built-ins) (003-phase-3-client)
