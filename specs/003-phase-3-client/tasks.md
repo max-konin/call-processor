@@ -24,9 +24,9 @@
 
 **Purpose**: No new project setup needed — project structure exists from Phases 001/002. This phase handles only the server-side prerequisite for serving client files.
 
-- [ ] T001 Write tests for static file serving (root mapping, MIME types, 404 fallback, path traversal prevention) in `src/server/start-http-server.test.ts`
-- [ ] T002 Add static file serving to the fetch handler in `src/server/start-http-server.ts` per `contracts/static-file-serving.md`: serve `public/` files with MIME type mapping, `GET /` → `public/index.html`, `Bun.file()` with `exists()` check, path traversal guard returning 403
-- [ ] T003 Verify `bun test` passes with static file serving tests in `src/server/start-http-server.test.ts`
+- [x] T001 Write tests for static file serving (root mapping, MIME types, 404 fallback, path traversal prevention) in `src/server/start-http-server.test.ts`
+- [x] T002 Add static file serving to the fetch handler in `src/server/start-http-server.ts` per `contracts/static-file-serving.md`: serve `public/` files with MIME type mapping, `GET /` → `public/index.html`, `Bun.file()` with `exists()` check, path traversal guard returning 403
+- [x] T003 Verify `bun test` passes with static file serving tests in `src/server/start-http-server.test.ts`
 
 ---
 
@@ -36,8 +36,8 @@
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T004 Create AudioWorklet processor in `public/audio-processor.js`: register `audio-capture-processor` class that downsamples from `sampleRate` to 24kHz via linear interpolation, converts Float32 to Int16 PCM16, base64-encodes, and posts to main thread via `port.postMessage`
-- [ ] T005 Create client HTML scaffold in `public/index.html` with: basic HTML structure (head with meta viewport, title), minimal CSS for layout (status bar, transcript panel, control button area), a `<script>` block containing the ClientState state machine (idle/connecting/active/reconnecting/expired/error) with transition functions per `data-model.md`, UI rendering function that updates status display and button states based on current ClientStatus, and WebSocket connection management (open/close/error handlers, JSON message dispatch by `type` field)
+- [x] T004 Create AudioWorklet processor in `public/audio-processor.js`: register `audio-capture-processor` class that downsamples from `sampleRate` to 24kHz via linear interpolation, converts Float32 to Int16 PCM16, base64-encodes, and posts to main thread via `port.postMessage`
+- [x] T005 Create client HTML scaffold in `public/index.html` with: basic HTML structure (head with meta viewport, title), minimal CSS for layout (status bar, transcript panel, control button area), a `<script>` block containing the ClientState state machine (idle/connecting/active/reconnecting/expired/error) with transition functions per `data-model.md`, UI rendering function that updates status display and button states based on current ClientStatus, and WebSocket connection management (open/close/error handlers, JSON message dispatch by `type` field)
 
 **Checkpoint**: Server serves `public/index.html` and `public/audio-processor.js`. Client loads in browser with status display and a "Start Session" button. WebSocket connects to `/ws` but no audio or transcript functionality yet.
 
@@ -51,10 +51,10 @@
 
 ### Implementation for User Story 1
 
-- [ ] T006 [US1] Implement session start flow in `public/index.html`: on "Start Session" button click, create AudioContext and call `resume()` (Safari gesture requirement), open WebSocket to `ws://localhost:{port}/ws`, send `session-start` message (without sessionId for new session), handle `session-ack` response by storing `sessionId` and transitioning state to `active`
-- [ ] T007 [US1] Implement microphone capture in `public/index.html`: on `active` state entry, call `getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })`, load AudioWorklet module from `/audio-processor.js`, connect MediaStreamSource → AudioWorkletNode, forward `port.onmessage` data as `{ type: "audio-chunk", data: base64 }` over WebSocket. Handle mic permission denied: show error message with retry path per FR-002, remain in actionable state
-- [ ] T008 [US1] Implement audio playback queue in `public/index.html`: create playback AudioContext with GainNode → destination chain, on `assistant-audio` message decode base64 → Uint8Array → Int16Array → Float32Array (divide by 32768), create AudioBuffer at 24kHz sample rate, schedule via `source.start(nextStartTime)` for gapless playback, track active AudioBufferSourceNodes in array, on `assistant-audio-end` mark response boundary and update UI to idle-listening indicator per FR-005
-- [ ] T009 [US1] Implement session end flow in `public/index.html`: on "End Session" button click, send `session-end` message, stop all mic capture (disconnect worklet, stop MediaStream tracks, close capture AudioContext), clear playback queue (stop active sources, reset nextStartTime), transition state to `idle`. Handle `error` message from server: display error context in status area per FR-013, transition to `error` state without freezing controls
+- [x] T006 [US1] Implement session start flow in `public/index.html`: on "Start Session" button click, create AudioContext and call `resume()` (Safari gesture requirement), open WebSocket to `ws://localhost:{port}/ws`, send `session-start` message (without sessionId for new session), handle `session-ack` response by storing `sessionId` and transitioning state to `active`
+- [x] T007 [US1] Implement microphone capture in `public/index.html`: on `active` state entry, call `getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })`, load AudioWorklet module from `/audio-processor.js`, connect MediaStreamSource → AudioWorkletNode, forward `port.onmessage` data as `{ type: "audio-chunk", data: base64 }` over WebSocket. Handle mic permission denied: show error message with retry path per FR-002, remain in actionable state
+- [x] T008 [US1] Implement audio playback queue in `public/index.html`: create playback AudioContext with GainNode → destination chain, on `assistant-audio` message decode base64 → Uint8Array → Int16Array → Float32Array (divide by 32768), create AudioBuffer at 24kHz sample rate, schedule via `source.start(nextStartTime)` for gapless playback, track active AudioBufferSourceNodes in array, on `assistant-audio-end` mark response boundary and update UI to idle-listening indicator per FR-005
+- [x] T009 [US1] Implement session end flow in `public/index.html`: on "End Session" button click, send `session-end` message, stop all mic capture (disconnect worklet, stop MediaStream tracks, close capture AudioContext), clear playback queue (stop active sources, reset nextStartTime), transition state to `idle`. Handle `error` message from server: display error context in status area per FR-013, transition to `error` state without freezing controls
 - [ ] T010 [US1] Verify User Story 1 end-to-end: run `bun run dev`, open `http://localhost:8080` in browser, start session, speak, confirm audio response plays back without overlap or duplication (FR-004), end session, confirm clean teardown
 
 **Checkpoint**: Core voice conversation works. User can start a session, speak, hear assistant response, and end session.
@@ -69,8 +69,8 @@
 
 ### Implementation for User Story 2
 
-- [ ] T011 [US2] Implement transcript display in `public/index.html`: add transcript panel container to HTML, create `addTranscriptEntry(role, text)` function that appends a DOM element with speaker label ("You" / "Assistant") and text content, auto-scroll to latest entry. On `user-transcript` message: only add entry if `isFinal === true` (FR-006, FR-008), skip if text is empty or whitespace-only after trim. On `assistant-transcript` message: add entry with role "assistant", skip if text is empty or whitespace-only
-- [ ] T012 [US2] Implement transcript clearing on new session in `public/index.html`: when starting a new session (state transitions to `connecting` from `idle` or `expired`), clear all transcript entries from the DOM and reset transcript array per FR-015
+- [x] T011 [US2] Implement transcript display in `public/index.html`: add transcript panel container to HTML, create `addTranscriptEntry(role, text)` function that appends a DOM element with speaker label ("You" / "Assistant") and text content, auto-scroll to latest entry. On `user-transcript` message: only add entry if `isFinal === true` (FR-006, FR-008), skip if text is empty or whitespace-only after trim. On `assistant-transcript` message: add entry with role "assistant", skip if text is empty or whitespace-only
+- [x] T012 [US2] Implement transcript clearing on new session in `public/index.html`: when starting a new session (state transitions to `connecting` from `idle` or `expired`), clear all transcript entries from the DOM and reset transcript array per FR-015
 - [ ] T013 [US2] Verify User Story 2: run `bun run dev`, complete 2-3 voice turns, confirm transcript panel shows only final text entries with correct speaker labels in chronological order, confirm no partial fragments appear, start a new session and confirm transcript clears
 
 **Checkpoint**: Transcript panel displays finalized conversation history. Combined with US1, the core voice assistant experience is complete.
@@ -85,8 +85,8 @@
 
 ### Implementation for User Story 3
 
-- [ ] T014 [US3] Implement barge-in interrupt handling in `public/index.html`: on `assistant-audio-end` received while audio sources are still playing (server-side VAD detected speech), call `stop()` on all tracked AudioBufferSourceNodes with try/catch, clear sources array, ramp GainNode to 0 over 5ms then restore to 1, reset `nextStartTime` to 0 so next response plays immediately (FR-009, FR-010). Ensure subsequent `assistant-audio` messages for the new response are queued and played correctly after interrupt
-- [ ] T015 [US3] Implement explicit interrupt button in `public/index.html`: add a "Stop" or interrupt control visible during `active` state while assistant audio is playing, on click send `{ type: "interrupt" }` message to server, immediately stop local playback using same interrupt logic as T014
+- [x] T014 [US3] Implement barge-in interrupt handling in `public/index.html`: on `assistant-audio-end` received while audio sources are still playing (server-side VAD detected speech), call `stop()` on all tracked AudioBufferSourceNodes with try/catch, clear sources array, ramp GainNode to 0 over 5ms then restore to 1, reset `nextStartTime` to 0 so next response plays immediately (FR-009, FR-010). Ensure subsequent `assistant-audio` messages for the new response are queued and played correctly after interrupt
+- [x] T015 [US3] Implement explicit interrupt button in `public/index.html`: add a "Stop" or interrupt control visible during `active` state while assistant audio is playing, on click send `{ type: "interrupt" }` message to server, immediately stop local playback using same interrupt logic as T014
 - [ ] T016 [US3] Verify User Story 3: start a conversation, let assistant begin responding, speak to trigger barge-in, confirm old playback stops promptly (SC-004: <500ms), confirm new response plays without replaying interrupted content, test explicit interrupt button functions correctly
 
 **Checkpoint**: Barge-in works reliably. User can interrupt naturally and receive new responses cleanly.
@@ -101,9 +101,9 @@
 
 ### Implementation for User Story 4
 
-- [ ] T017 [US4] Implement auto-reconnect on WebSocket close in `public/index.html`: on unexpected WebSocket `close` event (not from user-initiated session-end), transition state to `reconnecting`, save current `sessionId` to `sessionStorage`, attempt to reopen WebSocket connection, on reopen send `session-start` with stored `sessionId` for resume. Handle `session-resumed`: transition to `active`, restart mic capture, update UI. Handle `session-expired`: clear `sessionStorage`, transition to `expired` state, show "Start New Session" prompt (FR-011, FR-012, FR-016)
-- [ ] T018 [US4] Implement 30-second reconnect timeout in `public/index.html`: start a 30-second timer on entering `reconnecting` state, if timer expires before successful resume transition to `expired` state, clear timer on successful resume or explicit new session start. Implement retry backoff for WebSocket reconnect attempts (retry every 1-2 seconds during the 30s window per FR-016)
-- [ ] T019 [US4] Implement page refresh session recovery in `public/index.html`: on page load, check `sessionStorage` for existing `sessionId`, if found and WebSocket connects successfully send `session-start` with that `sessionId`, handle `session-ack` vs `session-resumed` vs `session-expired` appropriately. Clear `sessionStorage` on explicit session end or expired state
+- [x] T017 [US4] Implement auto-reconnect on WebSocket close in `public/index.html`: on unexpected WebSocket `close` event (not from user-initiated session-end), transition state to `reconnecting`, save current `sessionId` to `sessionStorage`, attempt to reopen WebSocket connection, on reopen send `session-start` with stored `sessionId` for resume. Handle `session-resumed`: transition to `active`, restart mic capture, update UI. Handle `session-expired`: clear `sessionStorage`, transition to `expired` state, show "Start New Session" prompt (FR-011, FR-012, FR-016)
+- [x] T018 [US4] Implement 30-second reconnect timeout in `public/index.html`: start a 30-second timer on entering `reconnecting` state, if timer expires before successful resume transition to `expired` state, clear timer on successful resume or explicit new session start. Implement retry backoff for WebSocket reconnect attempts (retry every 1-2 seconds during the 30s window per FR-016)
+- [x] T019 [US4] Implement page refresh session recovery in `public/index.html`: on page load, check `sessionStorage` for existing `sessionId`, if found and WebSocket connects successfully send `session-start` with that `sessionId`, handle `session-ack` vs `session-resumed` vs `session-expired` appropriately. Clear `sessionStorage` on explicit session end or expired state
 - [ ] T020 [US4] Verify User Story 4: start a session, simulate disconnect (close WebSocket or disable network briefly), confirm client shows `reconnecting` state and auto-resumes within 30s, start another session, wait >30s after disconnect, confirm `expired` state with restart prompt, refresh page mid-conversation and confirm session resume attempt
 
 **Checkpoint**: Session resilience works. User survives brief disconnects and gets clear guidance on expired sessions.
@@ -114,8 +114,8 @@
 
 **Purpose**: Edge case handling, error UX, and quality gates.
 
-- [ ] T021 [P] Handle edge case in `public/index.html`: assistant audio received before AudioContext is ready — buffer chunks and play in order once playback context is initialized
-- [ ] T022 [P] Handle edge case in `public/index.html`: server returns error during active session — display error code and message in status area without freezing controls, allow retry or new session
+- [x] T021 [P] Handle edge case in `public/index.html`: assistant audio received before AudioContext is ready — buffer chunks and play in order once playback context is initialized
+- [x] T022 [P] Handle edge case in `public/index.html`: server returns error during active session — display error code and message in status area without freezing controls, allow retry or new session
 - [ ] T023 Run all quality gates: `bun test` (server tests pass), `bun run typecheck` (no type errors), `bun run lint` (no lint errors), `bun run format:check` (formatting correct)
 - [ ] T024 Manual end-to-end verification: complete full conversation flow covering all 4 user stories, edge cases from spec (mic denied, page refresh, empty transcript suppression, buffered audio, server error display), verify all acceptance scenarios from spec.md pass
 

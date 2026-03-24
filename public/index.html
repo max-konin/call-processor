@@ -3,12 +3,828 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>call-processor-effects</title>
+    <title>Voice Console</title>
+    <style>
+      :root {
+        --bg-start: #f7f4eb;
+        --bg-end: #d8edf0;
+        --surface: rgba(255, 255, 255, 0.86);
+        --surface-border: rgba(19, 67, 78, 0.2);
+        --text-primary: #16353d;
+        --text-secondary: #2d5d68;
+        --ok: #0d7b57;
+        --warn: #b56700;
+        --error: #b12a2a;
+        --accent: #1a7a8c;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        color: var(--text-primary);
+        font-family: "Avenir Next", "Trebuchet MS", sans-serif;
+        background:
+          radial-gradient(circle at 20% 20%, rgba(255, 222, 152, 0.5), transparent 42%),
+          radial-gradient(circle at 80% 80%, rgba(125, 209, 224, 0.55), transparent 45%),
+          linear-gradient(155deg, var(--bg-start), var(--bg-end));
+      }
+
+      main {
+        width: min(880px, calc(100vw - 2rem));
+        margin: 2rem auto;
+        background: var(--surface);
+        border: 1px solid var(--surface-border);
+        border-radius: 20px;
+        box-shadow: 0 18px 44px rgba(14, 46, 54, 0.14);
+        overflow: hidden;
+      }
+
+      .header {
+        padding: 1.25rem 1.5rem 1rem;
+        border-bottom: 1px solid rgba(19, 67, 78, 0.16);
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(1.4rem, 3.4vw, 2rem);
+        letter-spacing: 0.02em;
+      }
+
+      .subtle {
+        margin: 0.45rem 0 0;
+        color: var(--text-secondary);
+      }
+
+      .status-bar {
+        display: flex;
+        gap: 0.65rem;
+        align-items: center;
+        flex-wrap: wrap;
+        margin-top: 1rem;
+      }
+
+      .status-pill {
+        padding: 0.35rem 0.75rem;
+        border-radius: 999px;
+        font-size: 0.86rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: white;
+        background: var(--warn);
+      }
+
+      .status-text {
+        margin: 0;
+        color: var(--text-secondary);
+      }
+
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.65rem;
+        padding: 1rem 1.5rem;
+      }
+
+      button {
+        border: 0;
+        border-radius: 999px;
+        padding: 0.65rem 1rem;
+        font-size: 0.95rem;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+        cursor: pointer;
+        transition:
+          transform 120ms ease,
+          opacity 120ms ease;
+      }
+
+      button:hover:not(:disabled) {
+        transform: translateY(-1px);
+      }
+
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+      }
+
+      .button-primary {
+        color: #f6ffff;
+        background: linear-gradient(135deg, #176f83, #2394a9);
+      }
+
+      .button-secondary {
+        color: #ffe8cc;
+        background: linear-gradient(135deg, #925403, #b96d0b);
+      }
+
+      .button-danger {
+        color: #fff0f0;
+        background: linear-gradient(135deg, #8b1717, #c12f2f);
+      }
+
+      .error-banner {
+        margin: 0 1.5rem;
+        padding: 0.75rem 0.9rem;
+        border-radius: 12px;
+        border: 1px solid rgba(177, 42, 42, 0.32);
+        background: rgba(255, 234, 234, 0.85);
+        color: var(--error);
+        font-family: "Menlo", "Monaco", monospace;
+        white-space: pre-wrap;
+      }
+
+      .transcripts {
+        margin: 1rem 1.5rem 1.5rem;
+        border-radius: 16px;
+        border: 1px solid rgba(19, 67, 78, 0.16);
+        background: rgba(246, 250, 251, 0.92);
+        min-height: 240px;
+        max-height: min(52vh, 460px);
+        overflow: auto;
+        padding: 0.7rem;
+      }
+
+      .entry {
+        margin: 0.65rem 0;
+        padding: 0.7rem 0.8rem;
+        border-radius: 12px;
+        border: 1px solid rgba(19, 67, 78, 0.14);
+        background: rgba(255, 255, 255, 0.84);
+        animation: reveal 180ms ease;
+      }
+
+      .entry-header {
+        margin: 0;
+        font-size: 0.76rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-secondary);
+      }
+
+      .entry-body {
+        margin: 0.35rem 0 0;
+        line-height: 1.35;
+      }
+
+      .entry-user {
+        border-color: rgba(26, 122, 140, 0.3);
+      }
+
+      .entry-assistant {
+        border-color: rgba(13, 123, 87, 0.3);
+      }
+
+      @keyframes reveal {
+        from {
+          opacity: 0;
+          transform: translateY(8px);
+        }
+
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @media (max-width: 720px) {
+        main {
+          width: calc(100vw - 1rem);
+          margin: 0.5rem auto;
+          border-radius: 14px;
+        }
+
+        .header,
+        .controls,
+        .transcripts,
+        .error-banner {
+          margin-left: 1rem;
+          margin-right: 1rem;
+        }
+
+        .transcripts {
+          margin-bottom: 1rem;
+        }
+      }
+    </style>
   </head>
+
   <body>
     <main>
-      <h1>call-processor-effects</h1>
-      <p>WebRTC client placeholder. Signaling is handled via WebSocket messages.</p>
+      <section class="header">
+        <h1>Voice Console</h1>
+        <p class="subtle">Real-time assistant bridge over Bun + OpenAI Realtime.</p>
+        <div class="status-bar">
+          <span id="status-pill" class="status-pill">IDLE</span>
+          <p id="status-text" class="status-text">Ready to start a session.</p>
+        </div>
+      </section>
+
+      <section class="controls">
+        <button id="start-button" class="button-primary" type="button">Start Session</button>
+        <button id="end-button" class="button-secondary" type="button" disabled>End Session</button>
+        <button id="interrupt-button" class="button-danger" type="button" hidden>Stop</button>
+      </section>
+
+      <pre id="error-banner" class="error-banner" hidden></pre>
+      <section id="transcript-panel" class="transcripts" aria-live="polite"></section>
     </main>
+
+    <script>
+      const SESSION_STORAGE_KEY = "sessionId"
+      const RECONNECT_WINDOW_MS = 30_000
+      const RECONNECT_RETRY_MS = 1_500
+
+      const state = {
+        status: "idle",
+        sessionId: null,
+        error: null,
+        transcriptEntries: [],
+        userInitiatedClose: false,
+        reconnectDeadlineMs: null,
+        reconnectTimeoutId: null,
+        reconnectRetryTimeoutId: null
+      }
+
+      const playback = {
+        context: null,
+        gainNode: null,
+        nextStartTime: 0,
+        sources: [],
+        bufferedChunks: [],
+        isPlaying: false,
+        pendingEndReason: null
+      }
+
+      const capture = {
+        context: null,
+        stream: null,
+        source: null,
+        workletNode: null,
+        isCapturing: false
+      }
+
+      let socket = null
+
+      const elements = {
+        statusPill: document.getElementById("status-pill"),
+        statusText: document.getElementById("status-text"),
+        startButton: document.getElementById("start-button"),
+        endButton: document.getElementById("end-button"),
+        interruptButton: document.getElementById("interrupt-button"),
+        errorBanner: document.getElementById("error-banner"),
+        transcriptPanel: document.getElementById("transcript-panel")
+      }
+
+      const statusMeta = {
+        idle: { label: "IDLE", color: "#b56700", text: "Ready to start a session." },
+        connecting: {
+          label: "CONNECTING",
+          color: "#1a7a8c",
+          text: "Opening websocket and waiting for session ack."
+        },
+        active: {
+          label: "ACTIVE",
+          color: "#0d7b57",
+          text: "Mic streaming and assistant available."
+        },
+        reconnecting: {
+          label: "RECONNECTING",
+          color: "#925403",
+          text: "Connection dropped. Attempting to resume for up to 30 seconds."
+        },
+        expired: {
+          label: "EXPIRED",
+          color: "#8f3f01",
+          text: "Session resume window elapsed. Start a new session."
+        },
+        error: { label: "ERROR", color: "#b12a2a", text: "An error occurred. Retry when ready." }
+      }
+
+      const setStatus = (status, textOverride = null) => {
+        state.status = status
+        const meta = statusMeta[status]
+        elements.statusPill.textContent = meta.label
+        elements.statusPill.style.background = meta.color
+        elements.statusText.textContent = textOverride ?? meta.text
+        renderControls()
+      }
+
+      const setError = (code, message) => {
+        state.error = { code, message }
+        elements.errorBanner.hidden = false
+        elements.errorBanner.textContent = `${code}: ${message}`
+      }
+
+      const clearError = () => {
+        state.error = null
+        elements.errorBanner.hidden = true
+        elements.errorBanner.textContent = ""
+      }
+
+      const renderControls = () => {
+        const canStart =
+          state.status === "idle" || state.status === "expired" || state.status === "error"
+        const canEnd = state.status === "active" || state.status === "reconnecting"
+        const canInterrupt = state.status === "active" && playback.isPlaying
+
+        elements.startButton.disabled = !canStart
+        elements.endButton.disabled = !canEnd
+        elements.interruptButton.hidden = !canInterrupt
+        elements.startButton.textContent =
+          state.status === "expired" ? "Start New Session" : "Start Session"
+      }
+
+      const clearTranscript = () => {
+        state.transcriptEntries = []
+        elements.transcriptPanel.textContent = ""
+      }
+
+      const addTranscriptEntry = (role, text) => {
+        const cleaned = (text ?? "").trim()
+        if (!cleaned) {
+          return
+        }
+
+        const entry = { role, text: cleaned, timestamp: Date.now() }
+        state.transcriptEntries.push(entry)
+
+        const wrapper = document.createElement("article")
+        wrapper.className = `entry ${role === "user" ? "entry-user" : "entry-assistant"}`
+
+        const label = document.createElement("p")
+        label.className = "entry-header"
+        label.textContent = role === "user" ? "You" : "Assistant"
+
+        const body = document.createElement("p")
+        body.className = "entry-body"
+        body.textContent = cleaned
+
+        wrapper.append(label, body)
+        elements.transcriptPanel.append(wrapper)
+        elements.transcriptPanel.scrollTop = elements.transcriptPanel.scrollHeight
+      }
+
+      const websocketUrl = () => {
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
+        return `${protocol}//${window.location.host}/ws`
+      }
+
+      const sendSocketMessage = (message) => {
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+          return
+        }
+        socket.send(JSON.stringify(message))
+      }
+
+      const clearReconnectTimers = () => {
+        if (state.reconnectTimeoutId !== null) {
+          window.clearTimeout(state.reconnectTimeoutId)
+          state.reconnectTimeoutId = null
+        }
+        if (state.reconnectRetryTimeoutId !== null) {
+          window.clearTimeout(state.reconnectRetryTimeoutId)
+          state.reconnectRetryTimeoutId = null
+        }
+      }
+
+      const ensurePlaybackContext = async () => {
+        if (!playback.context) {
+          playback.context = new AudioContext()
+          playback.gainNode = playback.context.createGain()
+          playback.gainNode.gain.value = 1
+          playback.gainNode.connect(playback.context.destination)
+        }
+
+        if (playback.context.state === "suspended") {
+          await playback.context.resume()
+        }
+
+        if (playback.bufferedChunks.length > 0) {
+          const queued = [...playback.bufferedChunks]
+          playback.bufferedChunks = []
+          queued.forEach((chunk) => schedulePlaybackChunk(chunk))
+        }
+      }
+
+      const ensureCaptureContext = async () => {
+        if (!capture.context) {
+          capture.context = new AudioContext()
+        }
+        if (capture.context.state === "suspended") {
+          await capture.context.resume()
+        }
+      }
+
+      const decodeBase64ToBytes = (base64Value) => {
+        const binary = window.atob(base64Value)
+        const bytes = new Uint8Array(binary.length)
+        for (let index = 0; index < binary.length; index += 1) {
+          bytes[index] = binary.charCodeAt(index)
+        }
+        return bytes
+      }
+
+      const stopPlaybackImmediately = () => {
+        const now = playback.context ? playback.context.currentTime : 0
+
+        playback.sources.forEach((source) => {
+          try {
+            source.stop(now)
+          } catch {
+            // No-op: already stopped nodes can throw.
+          }
+        })
+
+        playback.sources = []
+        playback.nextStartTime = 0
+        playback.isPlaying = false
+        playback.pendingEndReason = null
+
+        if (playback.gainNode && playback.context) {
+          playback.gainNode.gain.cancelScheduledValues(now)
+          playback.gainNode.gain.setValueAtTime(playback.gainNode.gain.value, now)
+          playback.gainNode.gain.linearRampToValueAtTime(0, now + 0.005)
+          playback.gainNode.gain.linearRampToValueAtTime(1, now + 0.02)
+        }
+
+        renderControls()
+      }
+
+      const schedulePlaybackChunk = (base64Chunk) => {
+        playback.pendingEndReason = null
+
+        if (!playback.context || !playback.gainNode) {
+          playback.bufferedChunks.push(base64Chunk)
+          return
+        }
+
+        const bytes = decodeBase64ToBytes(base64Chunk)
+        const sampleCount = Math.floor(bytes.byteLength / 2)
+        if (sampleCount === 0) {
+          return
+        }
+
+        const samples = new Float32Array(sampleCount)
+        for (let index = 0; index < sampleCount; index += 1) {
+          const byteOffset = index * 2
+          const value = ((bytes[byteOffset] | (bytes[byteOffset + 1] << 8)) << 16) >> 16
+          samples[index] = value / 32768
+        }
+
+        const audioBuffer = playback.context.createBuffer(1, sampleCount, 24_000)
+        audioBuffer.copyToChannel(samples, 0)
+
+        const source = playback.context.createBufferSource()
+        source.buffer = audioBuffer
+        source.connect(playback.gainNode)
+
+        const now = playback.context.currentTime
+        const startTime = playback.nextStartTime > now ? playback.nextStartTime : now
+        source.start(startTime)
+
+        playback.nextStartTime = startTime + audioBuffer.duration
+        playback.sources.push(source)
+        playback.isPlaying = true
+
+        source.addEventListener("ended", () => {
+          playback.sources = playback.sources.filter((item) => item !== source)
+          if (playback.sources.length === 0) {
+            playback.isPlaying = false
+            playback.nextStartTime = 0
+            if (playback.pendingEndReason === "completed") {
+              playback.pendingEndReason = null
+              setStatus("active", "Listening for your next turn.")
+            }
+            renderControls()
+          }
+        })
+
+        renderControls()
+      }
+
+      const stopMicrophoneCapture = async () => {
+        if (capture.workletNode) {
+          capture.workletNode.port.onmessage = null
+          capture.workletNode.disconnect()
+          capture.workletNode = null
+        }
+
+        if (capture.source) {
+          capture.source.disconnect()
+          capture.source = null
+        }
+
+        if (capture.stream) {
+          capture.stream.getTracks().forEach((track) => track.stop())
+          capture.stream = null
+        }
+
+        if (capture.context) {
+          await capture.context.close()
+          capture.context = null
+        }
+
+        capture.isCapturing = false
+      }
+
+      const startMicrophoneCapture = async () => {
+        await stopMicrophoneCapture()
+        await ensureCaptureContext()
+
+        try {
+          capture.stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              channelCount: 1,
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            }
+          })
+        } catch {
+          capture.isCapturing = false
+          setError(
+            "MIC_PERMISSION_DENIED",
+            "Microphone access is required. Allow mic access and retry."
+          )
+          setStatus("error", "Microphone permission denied. Retry when ready.")
+          return
+        }
+
+        await capture.context.audioWorklet.addModule("/audio-processor.js")
+        capture.source = capture.context.createMediaStreamSource(capture.stream)
+        capture.workletNode = new AudioWorkletNode(capture.context, "audio-capture-processor")
+        capture.source.connect(capture.workletNode)
+        capture.workletNode.connect(capture.context.destination)
+        capture.workletNode.port.onmessage = (event) => {
+          const payload = event.data
+          if (!payload || payload.type !== "audio-chunk" || typeof payload.data !== "string") {
+            return
+          }
+          sendSocketMessage({ type: "audio-chunk", data: payload.data })
+        }
+
+        capture.isCapturing = true
+      }
+
+      const enterExpiredState = () => {
+        window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+        state.sessionId = null
+        clearReconnectTimers()
+        setStatus("expired")
+      }
+
+      const scheduleReconnectAttempt = () => {
+        if (state.status !== "reconnecting") {
+          return
+        }
+
+        if (state.reconnectDeadlineMs !== null && Date.now() >= state.reconnectDeadlineMs) {
+          enterExpiredState()
+          return
+        }
+
+        if (!state.sessionId) {
+          enterExpiredState()
+          return
+        }
+
+        connectWebSocket({ sessionId: state.sessionId, reconnecting: true }).catch(() => {
+          state.reconnectRetryTimeoutId = window.setTimeout(
+            scheduleReconnectAttempt,
+            RECONNECT_RETRY_MS
+          )
+        })
+      }
+
+      const beginReconnectWindow = () => {
+        clearReconnectTimers()
+        setStatus("reconnecting")
+
+        state.reconnectDeadlineMs = Date.now() + RECONNECT_WINDOW_MS
+        state.reconnectTimeoutId = window.setTimeout(() => {
+          enterExpiredState()
+        }, RECONNECT_WINDOW_MS)
+
+        scheduleReconnectAttempt()
+      }
+
+      const teardownSession = async () => {
+        clearReconnectTimers()
+        await stopMicrophoneCapture()
+        stopPlaybackImmediately()
+      }
+
+      const handleServerMessage = async (rawData) => {
+        let message
+        try {
+          message = JSON.parse(rawData)
+        } catch {
+          setError("INVALID_MESSAGE", "Server sent invalid JSON payload.")
+          setStatus("error")
+          return
+        }
+
+        switch (message.type) {
+          case "session-ack":
+          case "session-resumed": {
+            state.sessionId = message.sessionId
+            window.sessionStorage.setItem(SESSION_STORAGE_KEY, message.sessionId)
+            clearReconnectTimers()
+            clearError()
+            setStatus(
+              "active",
+              message.type === "session-resumed" ? "Session resumed." : "Session started."
+            )
+            await ensurePlaybackContext()
+            await startMicrophoneCapture()
+            return
+          }
+
+          case "session-expired": {
+            enterExpiredState()
+            return
+          }
+
+          case "user-transcript": {
+            if (message.isFinal === true) {
+              addTranscriptEntry("user", message.text)
+            }
+            return
+          }
+
+          case "assistant-transcript": {
+            addTranscriptEntry("assistant", message.text)
+            return
+          }
+
+          case "assistant-audio": {
+            schedulePlaybackChunk(message.data)
+            return
+          }
+
+          case "assistant-audio-end": {
+            const reason = message.reason === "interrupted" ? "interrupted" : "completed"
+            if (reason === "interrupted") {
+              stopPlaybackImmediately()
+              setStatus("active", "Listening for your next turn.")
+              return
+            }
+
+            if (playback.sources.length > 0 || playback.isPlaying) {
+              playback.pendingEndReason = "completed"
+              renderControls()
+              return
+            }
+
+            setStatus("active", "Listening for your next turn.")
+            return
+          }
+
+          case "error": {
+            setError(message.code, message.message)
+            setStatus("error", "Server reported an error. You can retry or start a new session.")
+            return
+          }
+
+          default:
+            return
+        }
+      }
+
+      const connectWebSocket = ({ sessionId, reconnecting = false } = {}) =>
+        new Promise((resolve, reject) => {
+          const ws = new WebSocket(websocketUrl())
+          let settled = false
+
+          ws.addEventListener("open", () => {
+            socket = ws
+            sendSocketMessage({ type: "session-start", ...(sessionId ? { sessionId } : {}) })
+            if (reconnecting) {
+              setStatus("reconnecting", "Socket connected. Waiting for resume confirmation.")
+            }
+            if (!settled) {
+              settled = true
+              resolve()
+            }
+          })
+
+          ws.addEventListener("message", (event) => {
+            void handleServerMessage(event.data)
+          })
+
+          ws.addEventListener("error", () => {
+            if (!settled) {
+              settled = true
+              reject(new Error("websocket error"))
+            }
+          })
+
+          ws.addEventListener("close", () => {
+            const wasUserInitiated = state.userInitiatedClose
+            state.userInitiatedClose = false
+            socket = null
+
+            if (!settled) {
+              settled = true
+              reject(new Error("websocket closed before open"))
+            }
+
+            if (wasUserInitiated) {
+              return
+            }
+
+            if (
+              state.status === "active" ||
+              state.status === "connecting" ||
+              state.status === "reconnecting"
+            ) {
+              const storedSessionId =
+                state.sessionId ?? window.sessionStorage.getItem(SESSION_STORAGE_KEY)
+              state.sessionId = storedSessionId
+              if (storedSessionId) {
+                window.sessionStorage.setItem(SESSION_STORAGE_KEY, storedSessionId)
+              }
+              beginReconnectWindow()
+            }
+          })
+        })
+
+      const startSession = async ({ requestedResumeId = null } = {}) => {
+        clearError()
+
+        if (state.status === "idle" || state.status === "expired") {
+          clearTranscript()
+        }
+
+        state.userInitiatedClose = false
+        setStatus("connecting")
+
+        try {
+          await ensurePlaybackContext()
+          await ensureCaptureContext()
+          await connectWebSocket({ sessionId: requestedResumeId })
+        } catch {
+          setError(
+            "CONNECTION_FAILED",
+            "Could not connect to /ws. Ensure the Bun server is running."
+          )
+          setStatus("error")
+        }
+      }
+
+      const endSession = async () => {
+        clearReconnectTimers()
+
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          sendSocketMessage({ type: "session-end" })
+          state.userInitiatedClose = true
+          socket.close()
+          socket = null
+        }
+
+        window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+        state.sessionId = null
+        await teardownSession()
+        clearError()
+        setStatus("idle", "Session ended.")
+      }
+
+      elements.startButton.addEventListener("click", () => {
+        const resumeFromStorage = window.sessionStorage.getItem(SESSION_STORAGE_KEY)
+        const shouldResume = state.status === "error" && resumeFromStorage
+        const requestedResumeId = shouldResume ? resumeFromStorage : null
+        void startSession({ requestedResumeId })
+      })
+
+      elements.endButton.addEventListener("click", () => {
+        void endSession()
+      })
+
+      elements.interruptButton.addEventListener("click", () => {
+        sendSocketMessage({ type: "interrupt" })
+        stopPlaybackImmediately()
+      })
+
+      window.addEventListener("beforeunload", () => {
+        void teardownSession()
+      })
+
+      const boot = () => {
+        renderControls()
+        const storedSessionId = window.sessionStorage.getItem(SESSION_STORAGE_KEY)
+        if (storedSessionId) {
+          state.sessionId = storedSessionId
+          beginReconnectWindow()
+        }
+      }
+
+      boot()
+    </script>
   </body>
 </html>

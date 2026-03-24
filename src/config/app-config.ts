@@ -10,9 +10,11 @@ export class AppConfigService extends Context.Tag("AppConfigService")<
   AppConfig
 >() {}
 
-const appConfig = Config.all({
-  port: Config.withDefault(Config.integer("PORT"), 8080),
-  openAiApiKey: Config.string("OPENAI_API_KEY")
-})
+export const AppConfigLive = Layer.effect(AppConfigService, appConfig())
 
-export const AppConfigLive = Layer.effect(AppConfigService, appConfig)
+function appConfig() {
+  return Config.all({
+    port: Config.withDefault(Config.integer("PORT"), 8080),
+    openAiApiKey: Config.string("OPENAI_API_KEY")
+  })
+}

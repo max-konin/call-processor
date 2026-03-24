@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer } from "effect"
-import type { RealtimeSession } from "@openai/agents/realtime"
+import type { RealtimeSession } from "@openai/agents-realtime"
 import { makeServerRuntime } from "./server/server-runtime"
 import {
   RealtimeAgent,
@@ -12,7 +12,7 @@ import { TranscriptStoreLive } from "./services/transcript-store"
 import { WebSocketLive } from "./services/web-socket"
 import { FakePeer, FakeRealtimeSession } from "./testing/helpers"
 
-const makeRealtimeAgentMock = () => {
+function makeRealtimeAgentMock() {
   const sessions = new Map<string, FakeRealtimeSession>()
   const subscriptions = new Map<string, Array<(event: SessionEvent) => void>>()
 
@@ -46,7 +46,7 @@ const makeRealtimeAgentMock = () => {
 
         const [sessionId] = record
         const current = subscriptions.get(sessionId) ?? []
-        const handler = (event: SessionEvent) => {
+        function handler(event: SessionEvent): void {
           Effect.runFork(onEvent(event))
         }
         subscriptions.set(sessionId, [...current, handler])
@@ -58,7 +58,7 @@ const makeRealtimeAgentMock = () => {
       })
   }
 
-  const emit = (sessionId: string, event: SessionEvent): void => {
+  function emit(sessionId: string, event: SessionEvent): void {
     const handlers = subscriptions.get(sessionId) ?? []
     handlers.forEach((handler) => handler(event))
   }
@@ -66,7 +66,7 @@ const makeRealtimeAgentMock = () => {
   return { service, sessions, emit }
 }
 
-const createRuntime = () => {
+function createRuntime() {
   const realtimeMock = makeRealtimeAgentMock()
   const realtimeLayer = Layer.succeed(RealtimeAgent, realtimeMock.service)
   const sessionLayer = makeSessionManagerLayer({ resumeWindow: "50 millis" }).pipe(

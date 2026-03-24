@@ -1,5 +1,6 @@
-import type { RealtimeSession } from "@openai/agents/realtime"
+import type { RealtimeSession } from "@openai/agents-realtime"
 import { Context, Duration, Effect, Fiber, Layer, Ref } from "effect"
+import { logInfoEvent, ServiceId } from "../observability/logging"
 import { SessionCreateError, SessionExpiredError, SessionNotFoundError } from "../protocol/errors"
 import { RealtimeAgent } from "./realtime-agent"
 
@@ -41,20 +42,6 @@ export class SessionManager extends Context.Tag("SessionManager")<
 export interface SessionManagerOptions {
   readonly resumeWindow: Duration.DurationInput
 }
-
-const toInfo = (entry: SessionEntry): SessionInfo => ({
-  sessionId: entry.sessionId,
-  clientId: entry.clientId,
-  createdAt: entry.createdAt,
-  status: entry.status
-})
-
-const logSessionEvent = (
-  event: string,
-  sessionId: string,
-  extra: Readonly<Record<string, unknown>> = {}
-) =>
-  Effect.log({ event, sessionId, ...extra }).pipe(Effect.annotateLogs("service", "SessionManager"))
 
 export const makeSessionManagerLayer = (
   options: Partial<SessionManagerOptions> = {}
@@ -164,8 +151,8 @@ export const makeSessionManagerLayer = (
           yield* logSessionEvent("session.destroyed", sessionId)
         })
 
-      const cleanupExpired = (sessionId: string) =>
-        Effect.gen(function* () {
+      function cleanupExpired(sessionId: string): Effect.Effect<void> {
+        return Effect.gen(function* () {
           const entry = yield* Ref.modify(sessionsRef, (sessions) => {
             const current = sessions.get(sessionId)
             if (!current || current.status !== "disconnected") {
@@ -184,6 +171,7 @@ export const makeSessionManagerLayer = (
           yield* realtimeAgent.destroySession(entry.realtimeSession)
           yield* logSessionEvent("session.expired", sessionId)
         })
+      }
 
       const onClientDisconnect: SessionManagerService["onClientDisconnect"] = (sessionId) =>
         Effect.gen(function* () {
@@ -270,3 +258,20 @@ export const makeSessionManagerLayer = (
   )
 
 export const SessionManagerLive = makeSessionManagerLayer()
+
+function toInfo(entry: SessionEntry): SessionInfo {
+  return {
+    sessionId: entry.sessionId,
+    clientId: entry.clientId,
+    createdAt: entry.createdAt,
+    status: entry.status
+  }
+}
+
+function logSessionEvent(
+  event: string,
+  sessionId: string,
+  extra: Readonly<Record<string, unknown>> = {}
+): Effect.Effect<void> {
+  return logInfoEvent(ServiceId.SessionManager, event, { sessionId, ...extra })
+}

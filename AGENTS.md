@@ -31,6 +31,7 @@ This project builds a real-time AI voice assistant using Bun and Effect.
 - Handle barge-in as a first-class scenario.
 - Only `Effect.log` for logging. No `console.log`. Put contextual fields in log annotations (for example `service`, `sessionId`) via `Effect.annotateLogs(...)`; keep message payload focused on event data.
 - Never log audio payloads or raw base64 content.
+- Prefer `function` declarations over arrow-assigned functions for module-level and service-level logic. Use arrow functions mainly for short inline callbacks.
 
 ## Effect testing approach
 
@@ -49,6 +50,7 @@ This project builds a real-time AI voice assistant using Bun and Effect.
 5. `/speckit.implement`
 
 ## Active Technologies
+
 - In-memory only (`SessionManager` registry + transcript map), reset on process restar (002-server-integration)
 - TypeScript 5.9 (strict) on Bun runtime for server; vanilla JavaScript (ES2022+) for browser clien + `effect` ^3.21, `@effect/platform` ^0.96, `@effect/platform-bun` ^0.89, `@effect/schema` ^0.75, `@openai/agents` ^0.7 (server); Web Audio API, getUserMedia, WebSocket (browser built-ins) (003-phase-3-client)
 - N/A — in-memory session state only (server); sessionStorage for sessionId persistence (client) (003-phase-3-client)
