@@ -41,7 +41,8 @@ export const AssistantAudioMessage = Schema.Struct({
 })
 
 export const AssistantAudioEndMessage = Schema.Struct({
-  type: Schema.Literal("assistant-audio-end")
+  type: Schema.Literal("assistant-audio-end"),
+  reason: Schema.optional(Schema.Union(Schema.Literal("completed"), Schema.Literal("interrupted")))
 })
 
 export const ErrorMessage = Schema.Struct({

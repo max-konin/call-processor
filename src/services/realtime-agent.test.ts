@@ -10,7 +10,7 @@ import type {
   RealtimeTransportLayerConnectOptions,
   RealtimeSessionConnectOptions,
   TransportToolCallEvent
-} from "@openai/agents/realtime"
+} from "@openai/agents-realtime"
 import { makeRealtimeAgentService } from "./realtime-agent"
 
 class MockTransport extends EventEmitter {

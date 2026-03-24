@@ -59,9 +59,13 @@ export const toProtocolErrorPayload = (error: unknown): ProtocolErrorPayload => 
   }
 
   if (error instanceof SessionCreateError) {
+    const causeMessage = extractErrorMessage(error.cause)
     return {
       code: "SESSION_CREATE_FAILED",
-      message: "Unable to create realtime session"
+      message:
+        shouldExposeErrorDetails() && causeMessage
+          ? `Unable to create realtime session: ${causeMessage}`
+          : "Unable to create realtime session"
     }
   }
 
@@ -73,4 +77,57 @@ export const toProtocolErrorPayload = (error: unknown): ProtocolErrorPayload => 
   }
 
   return unknownErrorPayload
+}
+
+function shouldExposeErrorDetails(): boolean {
+  return (process.env.NODE_ENV ?? "development").toLowerCase() !== "production"
+}
+
+function extractErrorMessage(error: unknown, depth = 0): string | null {
+  if (depth > 4) {
+    return null
+  }
+
+  if (typeof error === "string") {
+    const trimmed = error.trim()
+    return trimmed.length > 0 ? trimmed : null
+  }
+
+  if (typeof error !== "object" || error === null) {
+    return null
+  }
+
+  const directMessage = (error as { message?: unknown }).message
+  if (typeof directMessage === "string") {
+    const trimmed = directMessage.trim()
+    if (trimmed.length > 0) {
+      return trimmed
+    }
+  }
+
+  const nestedCause = (error as { cause?: unknown }).cause
+  if (nestedCause !== undefined) {
+    const message = extractErrorMessage(nestedCause, depth + 1)
+    if (message) {
+      return message
+    }
+  }
+
+  const nestedError = (error as { error?: unknown }).error
+  if (nestedError !== undefined) {
+    const message = extractErrorMessage(nestedError, depth + 1)
+    if (message) {
+      return message
+    }
+  }
+
+  const nestedReason = (error as { reason?: unknown }).reason
+  if (nestedReason !== undefined) {
+    const message = extractErrorMessage(nestedReason, depth + 1)
+    if (message) {
+      return message
+    }
+  }
+
+  return null
 }

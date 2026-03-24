@@ -1,4 +1,5 @@
 import { Context, Effect, Layer, Ref } from "effect"
+import { logInfoEvent, ServiceId } from "../observability/logging"
 import type { ServerMessage } from "../protocol/messages"
 
 export interface ClientConnection {
@@ -29,20 +30,6 @@ export class WebSocketTransport extends Context.Tag("WebSocketTransport")<
   WebSocketService
 >() {}
 
-interface ConnectionState {
-  readonly byClient: Map<
-    string,
-    {
-      readonly connection: ClientConnection
-      readonly send: (message: ServerMessage) => void
-    }
-  >
-  readonly bySession: Map<string, string>
-}
-
-const log = (event: string, details: Readonly<Record<string, unknown>>) =>
-  Effect.log({ event, ...details }).pipe(Effect.annotateLogs("service", "WebSocketTransport"))
-
 export const WebSocketLive = Layer.effect(
   WebSocketTransport,
   Effect.gen(function* () {
@@ -52,171 +39,59 @@ export const WebSocketLive = Layer.effect(
     })
 
     const registerClient: WebSocketService["registerClient"] = (options) =>
-      Ref.update(stateRef, (state) => {
-        const nextByClient = new Map(state.byClient)
-        const nextBySession = new Map(state.bySession)
-        const existing = nextByClient.get(options.clientId)
-        if (existing?.connection.sessionId) {
-          nextBySession.delete(existing.connection.sessionId)
-        }
-        nextByClient.set(options.clientId, {
-          connection: {
-            clientId: options.clientId,
-            sessionId: null,
-            connectedAt: Date.now(),
-            disconnected: false
-          },
-          send: options.send
-        })
-
-        return {
-          byClient: nextByClient,
-          bySession: nextBySession
-        }
-      }).pipe(Effect.zipRight(log("client.connected", { clientId: options.clientId })))
+      Ref.update(stateRef, (state) => registerClientInState(state, options)).pipe(
+        Effect.zipRight(logEvent("client.connected", { clientId: options.clientId }))
+      )
 
     const removeClient: WebSocketService["removeClient"] = (clientId) =>
       Effect.gen(function* () {
-        const removedSession = yield* Ref.modify(stateRef, (state) => {
-          const existing = state.byClient.get(clientId)
-          if (!existing) {
-            return [null, state] as const
-          }
-
-          const nextByClient = new Map(state.byClient)
-          nextByClient.delete(clientId)
-          const nextBySession = new Map(state.bySession)
-          if (existing.connection.sessionId) {
-            nextBySession.delete(existing.connection.sessionId)
-          }
-
-          return [
-            existing.connection.sessionId,
-            { byClient: nextByClient, bySession: nextBySession }
-          ] as const
-        })
-
-        yield* log("client.disconnected", { clientId, hadSession: removedSession !== null })
+        const removedSession = yield* Ref.modify(stateRef, (state) =>
+          removeClientFromState(state, clientId)
+        )
+        yield* logEvent("client.disconnected", { clientId, hadSession: removedSession !== null })
         return removedSession
       })
 
     const bindSession: WebSocketService["bindSession"] = (clientId, sessionId) =>
-      Ref.update(stateRef, (state) => {
-        const record = state.byClient.get(clientId)
-        if (!record) {
-          return state
-        }
-
-        const nextByClient = new Map(state.byClient)
-        const nextBySession = new Map(state.bySession)
-
-        const previousClientForSession = nextBySession.get(sessionId)
-        if (previousClientForSession && previousClientForSession !== clientId) {
-          const previousRecord = nextByClient.get(previousClientForSession)
-          if (previousRecord) {
-            nextByClient.set(previousClientForSession, {
-              ...previousRecord,
-              connection: {
-                ...previousRecord.connection,
-                sessionId: null
-              }
-            })
-          }
-        }
-
-        if (record.connection.sessionId && record.connection.sessionId !== sessionId) {
-          nextBySession.delete(record.connection.sessionId)
-        }
-
-        nextByClient.set(clientId, {
-          ...record,
-          connection: {
-            ...record.connection,
-            sessionId
-          }
-        })
-        nextBySession.set(sessionId, clientId)
-
-        return {
-          byClient: nextByClient,
-          bySession: nextBySession
-        }
-      }).pipe(Effect.zipRight(log("client.session.bound", { clientId, sessionId })))
+      Ref.update(stateRef, (state) => bindSessionInState(state, clientId, sessionId)).pipe(
+        Effect.zipRight(logEvent("client.session.bound", { clientId, sessionId }))
+      )
 
     const unbindSession: WebSocketService["unbindSession"] = (sessionId) =>
-      Ref.update(stateRef, (state) => {
-        const clientId = state.bySession.get(sessionId)
-        if (!clientId) {
-          return state
-        }
-        const record = state.byClient.get(clientId)
-        if (!record) {
-          const nextBySession = new Map(state.bySession)
-          nextBySession.delete(sessionId)
-          return {
-            byClient: state.byClient,
-            bySession: nextBySession
-          }
-        }
-
-        const nextByClient = new Map(state.byClient)
-        nextByClient.set(clientId, {
-          ...record,
-          connection: {
-            ...record.connection,
-            sessionId: null
-          }
-        })
-        const nextBySession = new Map(state.bySession)
-        nextBySession.delete(sessionId)
-
-        return {
-          byClient: nextByClient,
-          bySession: nextBySession
-        }
-      }).pipe(Effect.zipRight(log("client.session.unbound", { sessionId })))
+      Ref.update(stateRef, (state) => unbindSessionInState(state, sessionId)).pipe(
+        Effect.zipRight(logEvent("client.session.unbound", { sessionId }))
+      )
 
     const getSessionForClient: WebSocketService["getSessionForClient"] = (clientId) =>
-      Effect.gen(function* () {
-        const state = yield* Ref.get(stateRef)
-        return state.byClient.get(clientId)?.connection.sessionId ?? null
-      })
+      Ref.get(stateRef).pipe(
+        Effect.map((state) => state.byClient.get(clientId)?.connection.sessionId ?? null)
+      )
 
     const getClientForSession: WebSocketService["getClientForSession"] = (sessionId) =>
-      Effect.gen(function* () {
-        const state = yield* Ref.get(stateRef)
-        const clientId = state.bySession.get(sessionId)
-        if (!clientId) {
-          return null
-        }
-
-        const record = state.byClient.get(clientId)
-        return record?.connection ?? null
-      })
+      Ref.get(stateRef).pipe(Effect.map((state) => getClientForSessionFromState(state, sessionId)))
 
     const sendToClient: WebSocketService["sendToClient"] = (clientId, message) =>
-      Effect.gen(function* () {
-        const state = yield* Ref.get(stateRef)
-        const record = state.byClient.get(clientId)
-        if (!record) {
-          return
-        }
-        record.send(message)
-      })
+      Ref.get(stateRef).pipe(
+        Effect.flatMap((state) =>
+          Effect.sync(() => {
+            state.byClient.get(clientId)?.send(message)
+          })
+        )
+      )
 
     const send: WebSocketService["send"] = (sessionId, message) =>
-      Effect.gen(function* () {
-        const state = yield* Ref.get(stateRef)
-        const clientId = state.bySession.get(sessionId)
-        if (!clientId) {
-          return
-        }
-        const record = state.byClient.get(clientId)
-        if (!record) {
-          return
-        }
-        record.send(message)
-      })
+      Ref.get(stateRef).pipe(
+        Effect.flatMap((state) =>
+          Effect.sync(() => {
+            const clientId = state.bySession.get(sessionId)
+            if (!clientId) {
+              return
+            }
+
+            state.byClient.get(clientId)?.send(message)
+          })
+        )
+      )
 
     return {
       registerClient,
@@ -230,3 +105,164 @@ export const WebSocketLive = Layer.effect(
     }
   })
 )
+
+interface ConnectionState {
+  readonly byClient: Map<string, ClientRecord>
+  readonly bySession: Map<string, string>
+}
+
+interface ClientRecord {
+  readonly connection: ClientConnection
+  readonly send: (message: ServerMessage) => void
+}
+
+function registerClientInState(
+  state: ConnectionState,
+  options: RegisterClientOptions
+): ConnectionState {
+  const nextByClient = new Map(state.byClient)
+  const nextBySession = new Map(state.bySession)
+
+  const existing = nextByClient.get(options.clientId)
+  if (existing?.connection.sessionId) {
+    nextBySession.delete(existing.connection.sessionId)
+  }
+
+  nextByClient.set(options.clientId, {
+    connection: {
+      clientId: options.clientId,
+      sessionId: null,
+      connectedAt: Date.now(),
+      disconnected: false
+    },
+    send: options.send
+  })
+
+  return {
+    byClient: nextByClient,
+    bySession: nextBySession
+  }
+}
+
+function removeClientFromState(
+  state: ConnectionState,
+  clientId: string
+): readonly [string | null, ConnectionState] {
+  const existing = state.byClient.get(clientId)
+  if (!existing) {
+    return [null, state]
+  }
+
+  const nextByClient = new Map(state.byClient)
+  nextByClient.delete(clientId)
+
+  const nextBySession = new Map(state.bySession)
+  if (existing.connection.sessionId) {
+    nextBySession.delete(existing.connection.sessionId)
+  }
+
+  return [
+    existing.connection.sessionId,
+    {
+      byClient: nextByClient,
+      bySession: nextBySession
+    }
+  ]
+}
+
+function bindSessionInState(
+  state: ConnectionState,
+  clientId: string,
+  sessionId: string
+): ConnectionState {
+  const record = state.byClient.get(clientId)
+  if (!record) {
+    return state
+  }
+
+  const nextByClient = new Map(state.byClient)
+  const nextBySession = new Map(state.bySession)
+
+  const previousClientForSession = nextBySession.get(sessionId)
+  if (previousClientForSession && previousClientForSession !== clientId) {
+    const previousRecord = nextByClient.get(previousClientForSession)
+    if (previousRecord) {
+      nextByClient.set(previousClientForSession, {
+        ...previousRecord,
+        connection: {
+          ...previousRecord.connection,
+          sessionId: null
+        }
+      })
+    }
+  }
+
+  if (record.connection.sessionId && record.connection.sessionId !== sessionId) {
+    nextBySession.delete(record.connection.sessionId)
+  }
+
+  nextByClient.set(clientId, {
+    ...record,
+    connection: {
+      ...record.connection,
+      sessionId
+    }
+  })
+  nextBySession.set(sessionId, clientId)
+
+  return {
+    byClient: nextByClient,
+    bySession: nextBySession
+  }
+}
+
+function unbindSessionInState(state: ConnectionState, sessionId: string): ConnectionState {
+  const clientId = state.bySession.get(sessionId)
+  if (!clientId) {
+    return state
+  }
+
+  const record = state.byClient.get(clientId)
+  if (!record) {
+    const nextBySession = new Map(state.bySession)
+    nextBySession.delete(sessionId)
+
+    return {
+      byClient: state.byClient,
+      bySession: nextBySession
+    }
+  }
+
+  const nextByClient = new Map(state.byClient)
+  nextByClient.set(clientId, {
+    ...record,
+    connection: {
+      ...record.connection,
+      sessionId: null
+    }
+  })
+
+  const nextBySession = new Map(state.bySession)
+  nextBySession.delete(sessionId)
+
+  return {
+    byClient: nextByClient,
+    bySession: nextBySession
+  }
+}
+
+function getClientForSessionFromState(
+  state: ConnectionState,
+  sessionId: string
+): ClientConnection | null {
+  const clientId = state.bySession.get(sessionId)
+  if (!clientId) {
+    return null
+  }
+
+  return state.byClient.get(clientId)?.connection ?? null
+}
+
+function logEvent(event: string, details: Readonly<Record<string, unknown>>): Effect.Effect<void> {
+  return logInfoEvent(ServiceId.WebSocketTransport, event, details)
+}

@@ -6,7 +6,7 @@ import tseslint from "typescript-eslint"
 
 export default tseslint.config(
   {
-    ignores: ["node_modules", "dist", "build", "coverage", "*.min.js", ".specify"]
+    ignores: ["node_modules", "dist", "build", "coverage", "*.min.js", ".specify", "public/**/*.js"]
   },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,

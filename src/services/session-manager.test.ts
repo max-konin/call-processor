@@ -1,15 +1,16 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Either, Layer } from "effect"
-import type { RealtimeSession } from "@openai/agents/realtime"
+import type { RealtimeSession } from "@openai/agents-realtime"
 import { RealtimeAgent, type RealtimeAgentService } from "./realtime-agent"
 import { SessionManager, makeSessionManagerLayer } from "./session-manager"
 
-const withSessionManager = (realtimeAgentService: RealtimeAgentService) =>
-  makeSessionManagerLayer({ resumeWindow: "50 millis" }).pipe(
+function withSessionManager(realtimeAgentService: RealtimeAgentService) {
+  return makeSessionManagerLayer({ resumeWindow: "50 millis" }).pipe(
     Layer.provide(Layer.succeed(RealtimeAgent, realtimeAgentService))
   )
+}
 
-const makeRealtimeAgentMock = () => {
+function makeRealtimeAgentMock() {
   const sessions = new Map<string, { close: () => void }>()
   let closeCalls = 0
   const service = {

@@ -1,4 +1,5 @@
 import { Context, Effect, Layer, Ref } from "effect"
+import { logDebugEvent, logInfoEvent, ServiceId } from "../observability/logging"
 
 export type TranscriptSpeaker = "user" | "assistant"
 
@@ -20,13 +21,6 @@ export class TranscriptStore extends Context.Tag("TranscriptStore")<
   TranscriptStore,
   TranscriptStoreService
 >() {}
-
-const logEvent = (
-  event: string,
-  sessionId: string,
-  extra: Readonly<Record<string, unknown>> = {}
-) =>
-  Effect.log({ event, sessionId, ...extra }).pipe(Effect.annotateLogs("service", "TranscriptStore"))
 
 export const TranscriptStoreLive = Layer.effect(
   TranscriptStore,
@@ -52,10 +46,11 @@ export const TranscriptStoreLive = Layer.effect(
           return next
         })
 
-        yield* logEvent("transcript.final.appended", entry.sessionId, {
+        yield* logDebugEvent(ServiceId.TranscriptStore, "transcript.final.appended", {
+          sessionId: entry.sessionId,
           speaker: entry.speaker,
           textLength: text.length
-        }).pipe(Effect.annotateLogs("level", "debug"))
+        })
       })
 
     const list: TranscriptStoreService["list"] = (sessionId) =>
@@ -85,3 +80,11 @@ export const TranscriptStoreLive = Layer.effect(
     }
   })
 )
+
+function logEvent(
+  event: string,
+  sessionId: string,
+  extra: Readonly<Record<string, unknown>> = {}
+): Effect.Effect<void> {
+  return logInfoEvent(ServiceId.TranscriptStore, event, { sessionId, ...extra })
+}
