@@ -8,11 +8,13 @@
 - Bun installed
 - `OPENAI_API_KEY` set
 - Writable local directory for persisted recordings
+- Optional: `SESSION_RECORDINGS_ROOT` set (defaults to `.data/session-audio`)
 
 ## Development Setup
 
 ```bash
 bun install
+export SESSION_RECORDINGS_ROOT=".data/session-audio"
 bun run dev
 ```
 
@@ -44,12 +46,12 @@ bun run format:check
 
 1. Start a session and exchange two-way audio.
 2. End session and verify a per-session directory exists under configured recordings root.
-3. Confirm `inbound.wav` and/or `outbound.wav` exist only when that direction had audio.
+3. Confirm `metadata.json` and `inbound.pcm` and/or `outbound.pcm` exist in the session directory.
 4. Confirm recordings are not available from HTTP routes (including static asset paths).
 5. Simulate write failure (read-only folder) and verify session still operates while failure is logged.
 
 ## Expected Outputs
 
-- Per-session isolated folders with standardized WAV files.
+- Per-session isolated folders with standardized PCM files.
 - Finalized files available quickly after session termination.
 - No protocol schema changes and no new HTTP endpoints.

@@ -2,10 +2,14 @@ import { Effect, Logger, LogLevel, type Layer } from "effect"
 
 export const ServiceId = {
   RealtimeAgent: "RealtimeAgent",
+  SessionAudioStore: "SessionAudioStore",
   ServerRuntime: "ServerRuntime",
   SessionManager: "SessionManager",
   TranscriptStore: "TranscriptStore",
-  WebSocketTransport: "WebSocketTransport"
+  WebSocketTransport: "WebSocketTransport",
+  SessionEventBus: "SessionEventBus",
+  TtsProvider: "TtsProvider",
+  InterruptCoordinator: "InterruptCoordinator"
 } as const
 
 export type ServiceId = (typeof ServiceId)[keyof typeof ServiceId]

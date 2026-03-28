@@ -1,8 +1,8 @@
 import type { ServerWebSocket } from "bun"
 import { extname, normalize, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
-import { Effect, Runtime } from "effect"
-import { logInfoEvent, ServiceId } from "../observability/logging"
+import { Effect, Fiber, Queue, Runtime } from "effect"
+import { logErrorEvent, logInfoEvent, ServiceId } from "../observability/logging"
 import { makeServerRuntimeLive } from "./server-runtime"
 
 export const startHttpServer = Effect.scoped(
@@ -10,6 +10,13 @@ export const startHttpServer = Effect.scoped(
     const runtime = yield* makeServerRuntimeLive
     const effectRuntime = yield* Effect.runtime<never>()
     const port = Number(Bun.env.PORT ?? 8080)
+    const clientQueues = new Map<
+      string,
+      {
+        readonly queue: Queue.Queue<unknown>
+        readonly fiber: Fiber.RuntimeFiber<void, unknown> | null
+      }
+    >()
 
     const server = Bun.serve<{ clientId: string }>({
       port,
@@ -29,25 +36,62 @@ export const startHttpServer = Effect.scoped(
           return new Response("ok")
         }
 
+        if (pathname.startsWith("/recordings")) {
+          return new Response("Not Found", { status: 404 })
+        }
+
         return serveStaticAsset(pathname)
       },
       websocket: {
         open(ws: ServerWebSocket<{ clientId: string }>) {
           Runtime.runFork(
             effectRuntime,
-            runtime.onClientConnected({
-              clientId: ws.data.clientId,
-              send: (message) => ws.send(JSON.stringify(message))
+            Effect.gen(function* () {
+              const queue = yield* Queue.bounded<unknown>(128)
+
+              clientQueues.set(ws.data.clientId, { queue, fiber: null })
+
+              yield* runtime.onClientConnected({
+                clientId: ws.data.clientId,
+                send: (message) => ws.send(JSON.stringify(message))
+              })
+
+              const fiber = yield* Queue.take(queue).pipe(
+                Effect.flatMap((payload) =>
+                  runtime.onClientMessage(ws.data.clientId, payload).pipe(
+                    Effect.catchAll((error) =>
+                      logErrorEvent(ServiceId.ServerRuntime, "websocket.message.failed", {
+                        clientId: ws.data.clientId,
+                        errorMessage: String(error)
+                      })
+                    )
+                  )
+                ),
+                Effect.forever,
+                Effect.forkDaemon
+              )
+
+              clientQueues.set(ws.data.clientId, { queue, fiber })
             })
           )
         },
         message(ws: ServerWebSocket<{ clientId: string }>, message: string | Buffer) {
-          Runtime.runFork(
-            effectRuntime,
-            runtime.onClientMessage(ws.data.clientId, websocketDataToRaw(message))
-          )
+          const state = clientQueues.get(ws.data.clientId)
+          if (!state) {
+            return
+          }
+
+          Runtime.runFork(effectRuntime, Queue.offer(state.queue, websocketDataToRaw(message)))
         },
         close(ws: ServerWebSocket<{ clientId: string }>) {
+          const state = clientQueues.get(ws.data.clientId)
+          if (state) {
+            clientQueues.delete(ws.data.clientId)
+            if (state.fiber) {
+              Runtime.runFork(effectRuntime, Fiber.interrupt(state.fiber))
+            }
+          }
+
           Runtime.runFork(effectRuntime, runtime.onClientDisconnected(ws.data.clientId))
         }
       }

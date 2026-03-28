@@ -6,17 +6,11 @@ import {
   type RealtimeSessionOptions,
   type RealtimeTransportLayer
 } from "@openai/agents-realtime"
-import { Context, Effect, Layer, Ref, Runtime } from "effect"
+import { Context, Effect, Layer, Stream } from "effect"
 import { AppConfigService } from "../config/app-config"
-import { logDebugEvent, logErrorEvent, logWarningEvent, ServiceId } from "../observability/logging"
+import { logDebugEvent, logErrorEvent, ServiceId } from "../observability/logging"
 import { ConnectionError } from "../protocol/errors"
-
-export type SessionEvent =
-  | { readonly type: "assistant-audio"; readonly data: string }
-  | { readonly type: "assistant-audio-end"; readonly reason: "completed" | "interrupted" }
-  | { readonly type: "assistant-transcript-final"; readonly text: string }
-  | { readonly type: "user-transcript-final"; readonly text: string }
-  | { readonly type: "provider-unrecoverable"; readonly message: string }
+import type { SessionEvent } from "../protocol/messages"
 
 export interface RealtimeAgentService {
   readonly createSession: (
@@ -25,10 +19,7 @@ export interface RealtimeAgentService {
   readonly destroySession: (session: RealtimeSession<unknown>) => Effect.Effect<void>
   readonly sendAudioChunk: (session: RealtimeSession<unknown>, data: string) => Effect.Effect<void>
   readonly interrupt: (session: RealtimeSession<unknown>) => Effect.Effect<void>
-  readonly subscribe: (
-    session: RealtimeSession<unknown>,
-    onEvent: (event: SessionEvent) => Effect.Effect<void>
-  ) => Effect.Effect<() => void>
+  readonly eventStream: (session: RealtimeSession<unknown>) => Stream.Stream<SessionEvent>
 }
 
 export class RealtimeAgent extends Context.Tag("RealtimeAgent")<
@@ -50,34 +41,9 @@ type EventSource = {
   readonly removeListener?: (eventName: string, listener: (payload: unknown) => void) => void
 }
 
-type Listener = {
-  readonly name: string
-  readonly handler: (payload: unknown) => void
-}
-
-type EventMapper = {
-  readonly name: string
-  readonly map: (payload: unknown) => SessionEvent | null
-}
-
-type FinalTranscriptEvent = Extract<
-  SessionEvent,
-  {
-    readonly type: "assistant-transcript-final" | "user-transcript-final"
-  }
->
-
-type FinalTranscriptMemo = {
-  readonly type: FinalTranscriptEvent["type"]
-  readonly text: string
-  readonly emittedAtMs: number
-}
-
-const FINAL_TRANSCRIPT_DEDUPE_WINDOW_MS = 1_500
-
 const defaultSessionConfig: Partial<RealtimeSessionOptions<unknown>> = {
   config: {
-    outputModalities: ["audio"],
+    outputModalities: ["text"],
     audio: {
       input: {
         turnDetection: {
@@ -92,12 +58,25 @@ const defaultSessionConfig: Partial<RealtimeSessionOptions<unknown>> = {
   }
 }
 
+const subscribedEvents = [
+  "transport_event",
+  "assistant_transcript_final",
+  "user_transcript_final",
+  "response.text.delta",
+  "response.text.done",
+  "response.completed",
+  "audio_interrupted",
+  "provider_unrecoverable",
+  "transport.error",
+  "error"
+] as const
+
 export function makeRealtimeAgentService(
   options: RealtimeAgentServiceOptions
 ): RealtimeAgentService {
   let cachedAgent: OpenAIRealtimeAgent<unknown> | null = null
 
-  function getDefaultSession(): RealtimeSession<unknown> {
+  function createDefaultSession(): RealtimeSession<unknown> {
     if (!cachedAgent) {
       cachedAgent = new OpenAIRealtimeAgent({
         name: "upfirst-assistant",
@@ -123,7 +102,7 @@ export function makeRealtimeAgentService(
               ...defaultSessionConfig,
               ...(options.transportFactory ? { transport: options.transportFactory() } : {})
             })
-          : getDefaultSession()
+          : createDefaultSession()
 
         const connectOptions: RealtimeSessionConnectOptions = {
           apiKey: options.openAiApiKey
@@ -137,32 +116,17 @@ export function makeRealtimeAgentService(
       Effect.tapError((error) =>
         logErrorEvent(ServiceId.RealtimeAgent, "session.connect.failed", {
           sessionId,
-          cause: describeCause(error.cause)
+          cause: describeUnknown(error.cause)
         })
       ),
       Effect.annotateLogs("sessionId", sessionId)
     )
   }
 
-  function subscribe(
-    session: RealtimeSession<unknown>,
-    onEvent: (event: SessionEvent) => Effect.Effect<void>
-  ): Effect.Effect<() => void> {
-    return Effect.gen(function* () {
-      const runtime = yield* Effect.runtime<never>()
-      const dedupeRef = yield* Ref.make<FinalTranscriptMemo | undefined>(undefined)
-
-      return yield* attachEventListeners({
-        session,
-        runtime,
-        dedupeRef,
-        onEvent
-      })
-    })
-  }
-
   function destroySession(session: RealtimeSession<unknown>): Effect.Effect<void> {
-    return Effect.sync(() => session.close())
+    return Effect.sync(() => {
+      session.close()
+    })
   }
 
   function sendAudioChunk(session: RealtimeSession<unknown>, data: string): Effect.Effect<void> {
@@ -170,7 +134,58 @@ export function makeRealtimeAgentService(
   }
 
   function interrupt(session: RealtimeSession<unknown>): Effect.Effect<void> {
-    return sessionInvoke(session, "interrupt")
+    return Effect.sync(() => {
+      const dynamicSession = session as unknown as Record<string, unknown>
+      const interruptMethod = dynamicSession["interrupt"]
+      if (typeof interruptMethod === "function") {
+        ;(interruptMethod as () => void).call(session)
+      }
+
+      const transport = dynamicSession["transport"] as {
+        sendEvent?: (event: unknown) => void
+      } | null
+      transport?.sendEvent?.({ type: "response.cancel" })
+    })
+  }
+
+  function eventStream(session: RealtimeSession<unknown>): Stream.Stream<SessionEvent> {
+    return Stream.asyncPush((emit) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const source = session as unknown as EventSource
+          const listeners: Array<{
+            readonly eventName: string
+            readonly listener: (p: unknown) => void
+          }> = []
+
+          for (const eventName of subscribedEvents) {
+            const listener = (payload: unknown): void => {
+              const events = mapProviderEvent(eventName, payload)
+              for (const event of events) {
+                emit.single(event)
+              }
+            }
+
+            source.on?.(eventName, listener)
+            listeners.push({ eventName, listener })
+          }
+
+          return listeners
+        }),
+        (listeners) =>
+          Effect.sync(() => {
+            const source = session as unknown as EventSource
+            listeners.forEach(({ eventName, listener }) => {
+              if (source.off) {
+                source.off(eventName, listener)
+                return
+              }
+
+              source.removeListener?.(eventName, listener)
+            })
+          })
+      )
+    )
   }
 
   return {
@@ -178,7 +193,7 @@ export function makeRealtimeAgentService(
     destroySession,
     sendAudioChunk,
     interrupt,
-    subscribe
+    eventStream
   }
 }
 
@@ -190,8 +205,203 @@ export const RealtimeAgentLive = Layer.effect(
   })
 )
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
+function mapProviderEvent(eventName: string, payload: unknown): Array<SessionEvent> {
+  if (eventName === "assistant_transcript_final") {
+    const text = normalizeText(payload)
+    return text ? [{ type: "assistant-transcript-final", text }] : []
+  }
+
+  if (eventName === "user_transcript_final") {
+    const text = normalizeText(payload)
+    return text ? [{ type: "user-transcript-final", text }] : []
+  }
+
+  if (eventName === "response.text.delta") {
+    const delta = normalizeDelta(payload)
+    return delta ? [{ type: "text-delta", delta }] : []
+  }
+
+  if (eventName === "response.text.done") {
+    return [{ type: "text-done" }]
+  }
+
+  if (eventName === "audio_interrupted") {
+    return [{ type: "vad-speech-started" }, { type: "assistant-audio-end", reason: "interrupted" }]
+  }
+
+  if (eventName === "provider_unrecoverable") {
+    return [
+      {
+        type: "provider-unrecoverable",
+        message: describeProviderMessage(payload)
+      }
+    ]
+  }
+
+  if (eventName === "transport.error" || eventName === "error") {
+    const message = describeProviderMessage(payload)
+    if (isBenignProviderError(payload, message)) {
+      void Effect.runFork(
+        logDebugEvent(ServiceId.RealtimeAgent, "provider.error.ignored", {
+          eventName,
+          message
+        })
+      )
+      return []
+    }
+
+    void Effect.runFork(
+      logErrorEvent(ServiceId.RealtimeAgent, "provider.error", {
+        eventName,
+        message,
+        payload: safeJson(payload)
+      })
+    )
+
+    return [
+      {
+        type: "provider-error",
+        message
+      }
+    ]
+  }
+
+  if (eventName === "response.completed") {
+    return [{ type: "text-done" }]
+  }
+
+  if (eventName === "transport_event") {
+    return mapTransportEvent(payload)
+  }
+
+  return []
+}
+
+function mapTransportEvent(payload: unknown): Array<SessionEvent> {
+  if (!isRecord(payload)) {
+    return []
+  }
+
+  const type = payload["type"]
+  if (typeof type !== "string") {
+    return []
+  }
+
+  const events: Array<SessionEvent> = []
+
+  if (type === "response.text.delta" || type === "response.output_text.delta") {
+    const delta = normalizeDelta(payload)
+    if (delta) {
+      events.push({ type: "text-delta", delta })
+    }
+  }
+
+  if (type === "response.text.done" || type === "response.output_text.done") {
+    events.push({ type: "text-done" })
+  }
+
+  if (type === "conversation.item.input_audio_transcription.completed") {
+    const transcript = payload["transcript"]
+    if (typeof transcript === "string" && transcript.trim().length > 0) {
+      events.push({ type: "user-transcript-final", text: transcript.trim() })
+    }
+  }
+
+  if (type === "input_audio_buffer.speech_started") {
+    events.push({ type: "vad-speech-started" })
+  }
+
+  if (type === "response.cancelled") {
+    events.push({ type: "assistant-audio-end", reason: "interrupted" })
+  }
+
+  if (type === "response.completed") {
+    events.push({ type: "text-done" })
+  }
+
+  if (type === "error") {
+    const message = describeProviderMessage(payload["error"])
+    if (isBenignProviderError(payload["error"], message)) {
+      void Effect.runFork(
+        logDebugEvent(ServiceId.RealtimeAgent, "transport.event.error.ignored", {
+          message
+        })
+      )
+      return events
+    }
+
+    void Effect.runFork(
+      logErrorEvent(ServiceId.RealtimeAgent, "transport.event.error", {
+        message,
+        payload: safeJson(payload)
+      })
+    )
+
+    events.push({
+      type: "provider-error",
+      message
+    })
+  }
+
+  if (events.length > 0) {
+    void Effect.runFork(
+      logDebugEvent(ServiceId.RealtimeAgent, "session.transport.event", {
+        transportEventType: type,
+        mappedEvents: events.length
+      })
+    )
+  }
+
+  return events
+}
+
+function sendAudioChunkWithFallback(
+  session: RealtimeSession<unknown>,
+  data: string
+): Effect.Effect<void> {
+  return Effect.sync(() => {
+    const dynamicSession = session as unknown as Record<string, unknown>
+    const sendAudioChunkMethod = dynamicSession["sendAudioChunk"]
+
+    if (typeof sendAudioChunkMethod === "function") {
+      ;(sendAudioChunkMethod as (chunk: string) => void).call(session, data)
+      return
+    }
+
+    const sendAudioMethod = dynamicSession["sendAudio"]
+    if (typeof sendAudioMethod === "function") {
+      const audio = decodeBase64ToArrayBuffer(data)
+      ;(sendAudioMethod as (audio: ArrayBuffer, options?: { commit?: boolean }) => void).call(
+        session,
+        audio,
+        { commit: false }
+      )
+    }
+  })
+}
+
+function decodeBase64ToArrayBuffer(data: string): ArrayBuffer {
+  const buffer = Buffer.from(data, "base64")
+  return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+}
+
+function normalizeDelta(value: unknown): string | null {
+  if (typeof value === "string") {
+    return value.length > 0 ? value : null
+  }
+
+  if (!isRecord(value)) {
+    return null
+  }
+
+  const candidates = [value["delta"], value["text"], value["transcript"]]
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.length > 0) {
+      return candidate
+    }
+  }
+
+  return null
 }
 
 function normalizeText(value: unknown): string | null {
@@ -207,154 +417,25 @@ function normalizeText(value: unknown): string | null {
   const text = value["text"]
   if (typeof text === "string") {
     const trimmed = text.trim()
+    if (trimmed.length > 0) {
+      return trimmed
+    }
+  }
+
+  const transcript = value["transcript"]
+  if (typeof transcript === "string") {
+    const trimmed = transcript.trim()
     return trimmed.length > 0 ? trimmed : null
   }
 
   return null
 }
 
-function getNested(value: unknown, path: ReadonlyArray<string>): unknown {
-  let current: unknown = value
-  for (const key of path) {
-    if (!isRecord(current)) {
-      return undefined
-    }
-    current = current[key]
-  }
-  return current
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
 }
 
-function normalizeAudioData(value: unknown): string | null {
-  if (value instanceof ArrayBuffer) {
-    return Buffer.from(value).toString("base64")
-  }
-
-  if (typeof value === "string") {
-    return value
-  }
-
-  if (!isRecord(value)) {
-    return null
-  }
-
-  const directData = value["data"]
-  if (typeof directData === "string") {
-    return directData
-  }
-  if (directData instanceof ArrayBuffer) {
-    return Buffer.from(directData).toString("base64")
-  }
-
-  const delta = getNested(value, ["delta"])
-  if (typeof delta === "string") {
-    return delta
-  }
-
-  const nestedDelta = getNested(value, ["response", "audio", "delta"])
-  if (typeof nestedDelta === "string") {
-    return nestedDelta
-  }
-
-  return null
-}
-
-function getRoleContentTranscript(item: unknown, role: "user" | "assistant"): string | null {
-  if (!isRecord(item)) {
-    return null
-  }
-
-  if (item["role"] !== role) {
-    return null
-  }
-
-  const content = item["content"]
-  if (!Array.isArray(content)) {
-    return null
-  }
-
-  for (const part of content) {
-    if (!isRecord(part)) {
-      continue
-    }
-
-    const transcript = part["transcript"]
-    if (typeof transcript === "string" && transcript.trim().length > 0) {
-      return transcript.trim()
-    }
-
-    if (role === "assistant") {
-      const text = part["text"]
-      if (typeof text === "string" && text.trim().length > 0) {
-        return text.trim()
-      }
-    }
-  }
-
-  return null
-}
-
-function extractProviderErrorMessage(payload: unknown): string | null {
-  const direct = normalizeText(payload)
-  if (direct) {
-    return direct
-  }
-
-  if (!isRecord(payload)) {
-    return null
-  }
-
-  const errorLayer1 = payload["error"]
-  if (!isRecord(errorLayer1)) {
-    return null
-  }
-
-  const level1Message = normalizeText(errorLayer1)
-  if (level1Message) {
-    return level1Message
-  }
-
-  const errorLayer2 = errorLayer1["error"]
-  if (!isRecord(errorLayer2)) {
-    return null
-  }
-
-  return normalizeText(errorLayer2)
-}
-
-function extractAssistantTranscriptFromTransportEvent(payload: unknown): string | null {
-  if (!isRecord(payload)) {
-    return null
-  }
-
-  const type = payload["type"]
-  if (type === "response.output_audio_transcript.done") {
-    const transcript = payload["transcript"]
-    if (typeof transcript === "string" && transcript.trim().length > 0) {
-      return transcript.trim()
-    }
-  }
-
-  if (type === "response.content_part.done") {
-    const part = payload["part"]
-    if (!isRecord(part)) {
-      return null
-    }
-
-    const transcript = part["transcript"]
-    if (typeof transcript === "string" && transcript.trim().length > 0) {
-      return transcript.trim()
-    }
-
-    const text = part["text"]
-    if (typeof text === "string" && text.trim().length > 0) {
-      return text.trim()
-    }
-  }
-
-  return null
-}
-
-function describeCause(cause: unknown): string {
+function describeUnknown(cause: unknown): string {
   if (isRecord(cause)) {
     const message = cause["message"]
     if (typeof message === "string" && message.length > 0) {
@@ -369,292 +450,93 @@ function describeCause(cause: unknown): string {
   return "Unknown provider error"
 }
 
-function decodeBase64ToArrayBuffer(data: string): ArrayBuffer {
-  const buffer = Buffer.from(data, "base64")
-  return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
-}
-
-function mapAudioEvent(payload: unknown): SessionEvent | null {
-  const data = normalizeAudioData(payload)
-  return data ? { type: "assistant-audio", data } : null
-}
-
-function mapUserTranscriptFromHistory(payload: unknown): SessionEvent | null {
-  const text = getRoleContentTranscript(payload, "user")
-  return text ? { type: "user-transcript-final", text } : null
-}
-
-function mapAssistantTranscriptFromHistory(payload: unknown): SessionEvent | null {
-  const text = getRoleContentTranscript(payload, "assistant")
-  return text ? { type: "assistant-transcript-final", text } : null
-}
-
-function mapTransportEvent(payload: unknown): SessionEvent | null {
-  if (!isRecord(payload)) {
-    return null
+function describeProviderMessage(value: unknown): string {
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? trimmed : "Provider connection failed"
   }
 
-  const type = payload["type"]
-  if (type === "conversation.item.input_audio_transcription.completed") {
-    const transcript = payload["transcript"]
-    if (typeof transcript === "string" && transcript.trim().length > 0) {
-      return { type: "user-transcript-final", text: transcript.trim() }
+  if (!isRecord(value)) {
+    return "Provider connection failed"
+  }
+
+  const directCandidates = [
+    value["message"],
+    value["error"],
+    value["reason"],
+    value["detail"],
+    value["code"]
+  ]
+  for (const candidate of directCandidates) {
+    const normalized = normalizeText(candidate)
+    if (normalized) {
+      return normalized
+    }
+    if (typeof candidate === "string" && candidate.length > 0) {
+      return candidate
     }
   }
 
-  const assistantTranscript = extractAssistantTranscriptFromTransportEvent(payload)
-  if (assistantTranscript) {
-    return { type: "assistant-transcript-final", text: assistantTranscript }
+  const nestedError = value["error"]
+  if (isRecord(nestedError)) {
+    const nestedMessage = describeProviderMessage(nestedError)
+    if (nestedMessage.length > 0) {
+      return nestedMessage
+    }
   }
 
-  return null
+  const errors = value["errors"]
+  if (Array.isArray(errors) && errors.length > 0) {
+    const first = describeProviderMessage(errors[0])
+    if (first.length > 0) {
+      return first
+    }
+  }
+
+  const encoded = safeJson(value)
+  if (encoded !== "<unserializable>") {
+    return encoded
+  }
+
+  return "Provider connection failed"
 }
 
-function mapProviderError(payload: unknown): SessionEvent {
-  return {
-    type: "provider-unrecoverable",
-    message: extractProviderErrorMessage(payload) ?? "Provider connection failed"
+function safeJson(value: unknown): string {
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return "<unserializable>"
   }
 }
 
-function mapAssistantAudioEndCompleted(): SessionEvent {
-  return { type: "assistant-audio-end", reason: "completed" }
-}
-
-function mapAssistantAudioEndInterrupted(): SessionEvent {
-  return { type: "assistant-audio-end", reason: "interrupted" }
-}
-
-function mapAssistantTranscriptFromPayload(payload: unknown): SessionEvent | null {
-  const text = normalizeText(payload)
-  return text ? { type: "assistant-transcript-final", text } : null
-}
-
-function mapAssistantTranscriptFromAgentEnd(payload: unknown): SessionEvent | null {
-  if (!Array.isArray(payload)) {
-    return null
+function isBenignProviderError(payload: unknown, message: string): boolean {
+  const normalized = message.trim().toLowerCase()
+  if (normalized.includes("cancellation failed: no active response found")) {
+    return true
   }
 
-  const output = payload[2] as unknown
-  const text = normalizeText(output)
-  return text ? { type: "assistant-transcript-final", text } : null
+  return hasErrorCode(payload, "response_cancel_not_active")
 }
 
-function mapUserTranscriptFromPayload(payload: unknown): SessionEvent | null {
-  const text = normalizeText(payload)
-  return text ? { type: "user-transcript-final", text } : null
-}
-
-function mapTranscriptFromHistory(payload: unknown): SessionEvent | null {
-  return mapUserTranscriptFromHistory(payload) ?? mapAssistantTranscriptFromHistory(payload)
-}
-
-const sessionEventMappers: ReadonlyArray<EventMapper> = [
-  { name: "assistant_audio", map: mapAudioEvent },
-  { name: "audio", map: mapAudioEvent },
-  { name: "response.audio.delta", map: mapAudioEvent },
-  { name: "assistant_audio_end", map: mapAssistantAudioEndCompleted },
-  { name: "audio_done", map: mapAssistantAudioEndCompleted },
-  { name: "audio_stopped", map: mapAssistantAudioEndCompleted },
-  { name: "audio_interrupted", map: mapAssistantAudioEndInterrupted },
-  { name: "response.completed", map: mapAssistantAudioEndCompleted },
-  { name: "response_cancelled", map: mapAssistantAudioEndInterrupted },
-  { name: "response.cancelled", map: mapAssistantAudioEndInterrupted },
-  { name: "assistant_transcript_final", map: mapAssistantTranscriptFromPayload },
-  { name: "agent_end", map: mapAssistantTranscriptFromAgentEnd },
-  { name: "response.text.final", map: mapAssistantTranscriptFromPayload },
-  { name: "user_transcript_final", map: mapUserTranscriptFromPayload },
-  { name: "input_audio_transcription.final", map: mapUserTranscriptFromPayload },
-  { name: "history_added", map: mapTranscriptFromHistory },
-  { name: "item_update", map: mapTranscriptFromHistory },
-  { name: "transport_event", map: mapTransportEvent },
-  { name: "provider_unrecoverable", map: mapProviderError },
-  { name: "transport.error", map: mapProviderError },
-  { name: "error", map: mapProviderError }
-]
-
-function isFinalTranscriptEvent(event: SessionEvent): event is FinalTranscriptEvent {
-  return event.type === "assistant-transcript-final" || event.type === "user-transcript-final"
-}
-
-function shouldEmitFinalTranscript(
-  memoRef: Ref.Ref<FinalTranscriptMemo | undefined>,
-  event: FinalTranscriptEvent
-): Effect.Effect<boolean> {
-  return Effect.sync(() => Date.now()).pipe(
-    Effect.flatMap((now) =>
-      Ref.modify(memoRef, (previous) => {
-        if (
-          previous &&
-          previous.type === event.type &&
-          previous.text === event.text &&
-          now - previous.emittedAtMs <= FINAL_TRANSCRIPT_DEDUPE_WINDOW_MS
-        ) {
-          return [false, previous] as const
-        }
-
-        return [
-          true,
-          {
-            type: event.type,
-            text: event.text,
-            emittedAtMs: now
-          }
-        ] as const
-      })
-    )
-  )
-}
-
-function emitMappedEvent(params: {
-  readonly runtime: Runtime.Runtime<never>
-  readonly sourceEvent: string
-  readonly event: SessionEvent
-  readonly dedupeRef: Ref.Ref<FinalTranscriptMemo | undefined>
-  readonly onEvent: (event: SessionEvent) => Effect.Effect<void>
-}): void {
-  const effect = Effect.gen(function* () {
-    if (isFinalTranscriptEvent(params.event)) {
-      const shouldEmit = yield* shouldEmitFinalTranscript(params.dedupeRef, params.event)
-      if (!shouldEmit) {
-        return
-      }
-    }
-
-    yield* logDebugEvent(ServiceId.RealtimeAgent, "session.event.forwarded", {
-      sourceEvent: params.sourceEvent,
-      mappedType: params.event.type
-    })
-
-    yield* params.onEvent(params.event).pipe(
-      Effect.catchAll((error) =>
-        logErrorEvent(ServiceId.RealtimeAgent, "session.event.forward.failed", {
-          sourceEvent: params.sourceEvent,
-          mappedType: params.event.type,
-          error: describeCause(error)
-        })
-      )
-    )
-  })
-
-  Runtime.runFork(params.runtime, effect)
-}
-
-function emitTransportEventDebug(runtime: Runtime.Runtime<never>, payload: unknown): void {
-  if (!isRecord(payload)) {
-    return
+function hasErrorCode(value: unknown, expectedCode: string): boolean {
+  if (!isRecord(value)) {
+    return false
   }
 
-  const type = payload["type"]
-  if (typeof type !== "string") {
-    return
+  const code = value["code"]
+  if (typeof code === "string" && code === expectedCode) {
+    return true
   }
 
-  Runtime.runFork(
-    runtime,
-    logDebugEvent(ServiceId.RealtimeAgent, "session.transport.event", {
-      transportEventType: type
-    })
-  )
-}
+  const nestedError = value["error"]
+  if (hasErrorCode(nestedError, expectedCode)) {
+    return true
+  }
 
-function attachEventListeners(params: {
-  readonly session: RealtimeSession<unknown>
-  readonly runtime: Runtime.Runtime<never>
-  readonly dedupeRef: Ref.Ref<FinalTranscriptMemo | undefined>
-  readonly onEvent: (event: SessionEvent) => Effect.Effect<void>
-}): Effect.Effect<() => void> {
-  return Effect.sync(() => {
-    const eventSource = params.session as unknown as EventSource
-    const listeners: Array<Listener> = []
+  const errors = value["errors"]
+  if (Array.isArray(errors)) {
+    return errors.some((item) => hasErrorCode(item, expectedCode))
+  }
 
-    for (const mapper of sessionEventMappers) {
-      if (!eventSource.on) {
-        continue
-      }
-
-      function handler(payload: unknown): void {
-        if (mapper.name === "transport_event") {
-          emitTransportEventDebug(params.runtime, payload)
-        }
-
-        const event = mapper.map(payload)
-        if (!event) {
-          return
-        }
-
-        emitMappedEvent({
-          runtime: params.runtime,
-          sourceEvent: mapper.name,
-          event,
-          dedupeRef: params.dedupeRef,
-          onEvent: params.onEvent
-        })
-      }
-
-      listeners.push({ name: mapper.name, handler })
-      eventSource.on(mapper.name, handler)
-    }
-
-    return () => {
-      listeners.forEach(({ name, handler }) => {
-        if (eventSource.off) {
-          eventSource.off(name, handler)
-          return
-        }
-
-        eventSource.removeListener?.(name, handler)
-      })
-    }
-  })
-}
-
-function sessionInvoke(
-  session: RealtimeSession<unknown>,
-  method: string,
-  ...args: Array<unknown>
-): Effect.Effect<void> {
-  return Effect.sync(() => {
-    const callable = (session as unknown as Record<string, unknown>)[method]
-    if (typeof callable === "function") {
-      ;(callable as (...params: Array<unknown>) => unknown).apply(session, args)
-    }
-  })
-}
-
-function sendAudioChunkWithFallback(
-  session: RealtimeSession<unknown>,
-  data: string
-): Effect.Effect<void> {
-  return Effect.gen(function* () {
-    const dynamicSession = session as unknown as Record<string, unknown>
-    const sendAudioChunkMethod = dynamicSession["sendAudioChunk"]
-
-    if (typeof sendAudioChunkMethod === "function") {
-      ;(sendAudioChunkMethod as (chunk: string) => void).call(session, data)
-      yield* logDebugEvent(ServiceId.RealtimeAgent, "session.audio.sent", {
-        transportMethod: "sendAudioChunk",
-        base64Length: data.length
-      })
-      return
-    }
-
-    const sendAudioMethod = dynamicSession["sendAudio"]
-    if (typeof sendAudioMethod === "function") {
-      const audio = decodeBase64ToArrayBuffer(data)
-      ;(sendAudioMethod as (audio: ArrayBuffer, options?: { commit?: boolean }) => void).call(
-        session,
-        audio,
-        { commit: false }
-      )
-
-      yield* logDebugEvent(ServiceId.RealtimeAgent, "session.audio.sent", {
-        transportMethod: "sendAudio",
-        byteLength: audio.byteLength
-      })
-      return
-    }
-
-    yield* logWarningEvent(ServiceId.RealtimeAgent, "session.audio.send.unavailable")
-  })
+  return false
 }

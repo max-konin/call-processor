@@ -32,6 +32,9 @@
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
 - [ ] Effect-first architecture preserved (services modeled with Context Tags + Layers; no direct SDK calls in handlers)
+- [ ] Effect branching/recovery strategy defined (`Effect.match`/`Effect.matchEffect`; typed recovery with `catchTag`/`catchTags`; no manual `_tag` branching)
+- [ ] Effect runtime boundaries and lifecycle defined (runtime runners only at app edges; resources use `acquireRelease`/`scoped`)
+- [ ] Stream/event primitives selected for async flows (`Stream.async`, `PubSub` fan-out, `Queue` for ordered consumers)
 - [ ] Test-first plan defined (`*.test.ts` co-located, fail-first strategy documented)
 - [ ] Protocol schema coverage defined (Effect Schema updates + tests for message changes)
 - [ ] Server-side security constraints preserved (no client-exposed provider keys; input validation boundaries defined)

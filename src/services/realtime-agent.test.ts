@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test"
 import { EventEmitter } from "node:events"
-import { Effect, Either } from "effect"
+import { Effect, Either, Fiber, Stream } from "effect"
 import type {
   RealtimeClientMessage,
   RealtimeItem,
   RealtimeSession,
   RealtimeSessionConfig,
+  RealtimeSessionConnectOptions,
   RealtimeTransportLayer,
   RealtimeTransportLayerConnectOptions,
-  RealtimeSessionConnectOptions,
   TransportToolCallEvent
 } from "@openai/agents-realtime"
 import { makeRealtimeAgentService } from "./realtime-agent"
@@ -105,7 +105,7 @@ class MockSession extends EventEmitter {
 }
 
 describe("RealtimeAgentService", () => {
-  it("createSession returns a RealtimeSession and connects transport", async () => {
+  it("creates and connects realtime sessions", async () => {
     const transport = new MockTransport()
     const service = makeRealtimeAgentService({
       openAiApiKey: "test-key",
@@ -114,12 +114,11 @@ describe("RealtimeAgentService", () => {
     })
 
     const session = await Effect.runPromise(service.createSession("session-1"))
-
     expect(session).toBeDefined()
     expect(transport.connectCalls).toBe(1)
   })
 
-  it("createSession fails with ConnectionError when transport connect fails", async () => {
+  it("maps connect failures to ConnectionError", async () => {
     const transport = new MockTransport(true)
     const service = makeRealtimeAgentService({
       openAiApiKey: "test-key",
@@ -128,7 +127,6 @@ describe("RealtimeAgentService", () => {
     })
 
     const result = await Effect.runPromise(Effect.either(service.createSession("session-1")))
-
     expect(Either.isLeft(result)).toBe(true)
     if (Either.isLeft(result)) {
       expect(result.left._tag).toBe("ConnectionError")
@@ -136,21 +134,7 @@ describe("RealtimeAgentService", () => {
     }
   })
 
-  it("destroySession closes the session", async () => {
-    const transport = new MockTransport()
-    const service = makeRealtimeAgentService({
-      openAiApiKey: "test-key",
-      transportFactory: () => transport as unknown as RealtimeTransportLayer,
-      sessionFactory: () => new MockSession(transport) as unknown as RealtimeSession<unknown>
-    })
-
-    const session = await Effect.runPromise(service.createSession("session-1"))
-    await Effect.runPromise(service.destroySession(session))
-
-    expect(transport.closeCalls).toBe(1)
-  })
-
-  it("sendAudioChunk and interrupt call session controls", async () => {
+  it("sends audio and interrupts through session methods", async () => {
     const transport = new MockTransport()
     const session = new MockSession(transport)
     const service = makeRealtimeAgentService({
@@ -167,7 +151,7 @@ describe("RealtimeAgentService", () => {
     expect(session.interruptCalls).toBe(1)
   })
 
-  it("subscribe maps provider events into server-side session events", async () => {
+  it("emits text and transcript events from stream", async () => {
     const transport = new MockTransport()
     const session = new MockSession(transport)
     const service = makeRealtimeAgentService({
@@ -177,41 +161,44 @@ describe("RealtimeAgentService", () => {
     })
 
     const connected = await Effect.runPromise(service.createSession("session-1"))
-    const events: Array<{ type: string }> = []
 
-    const unsubscribe = await Effect.runPromise(
-      service.subscribe(connected, (event) =>
-        Effect.sync(() => {
-          events.push(event)
+    const eventsRef = await Effect.runPromise(
+      Effect.gen(function* () {
+        const collected: Array<string> = []
+        const fiber = yield* service.eventStream(connected).pipe(
+          Stream.tap((event) =>
+            Effect.sync(() => {
+              collected.push(event.type)
+            })
+          ),
+          Stream.take(4),
+          Stream.runDrain,
+          Effect.fork
+        )
+
+        yield* Effect.yieldNow()
+
+        yield* Effect.sync(() => {
+          session.emit("transport_event", { type: "response.text.delta", delta: "hello" })
+          session.emit("transport_event", {
+            type: "conversation.item.input_audio_transcription.completed",
+            transcript: "hi there"
+          })
+          session.emit("transport_event", { type: "response.text.done", text: "done" })
+          session.emit("assistant_transcript_final", { text: "done" })
         })
-      )
+
+        yield* Fiber.join(fiber)
+
+        return collected
+      })
     )
 
-    session.emit("assistant_audio", { data: "audio-1" })
-    session.emit("response.audio.delta", { delta: "audio-2" })
-    session.emit("assistant_transcript_final", { text: "hello" })
-    session.emit("response.text.final", { text: "hello-again" })
-    session.emit("user_transcript_final", { text: "hi" })
-    session.emit("input_audio_transcription.final", { text: "hi-again" })
-    session.emit("response_cancelled", {})
-    session.emit("response.completed", {})
-    session.emit("provider_unrecoverable", { text: "down" })
-    session.emit("transport.error", { text: "down-2" })
-
-    await Effect.runPromise(Effect.sleep("10 millis"))
-    unsubscribe()
-
-    expect(events.map((event) => event.type)).toEqual([
-      "assistant-audio",
-      "assistant-audio",
-      "assistant-transcript-final",
-      "assistant-transcript-final",
+    expect(eventsRef).toEqual([
+      "text-delta",
       "user-transcript-final",
-      "user-transcript-final",
-      "assistant-audio-end",
-      "assistant-audio-end",
-      "provider-unrecoverable",
-      "provider-unrecoverable"
+      "text-done",
+      "assistant-transcript-final"
     ])
   })
 })

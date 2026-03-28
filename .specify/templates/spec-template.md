@@ -95,6 +95,19 @@
 - **FR-006**: System MUST authenticate users via [NEEDS CLARIFICATION: auth method not specified - email/password, SSO, OAuth?]
 - **FR-007**: System MUST retain user data for [NEEDS CLARIFICATION: retention period not specified]
 
+### Constitution Alignment Constraints *(mandatory)*
+
+- **CA-001**: Feature design MUST preserve Effect-first service boundaries
+  (Context Tags + Layers) and MUST avoid direct SDK calls in handlers.
+- **CA-002**: Error/success branching MUST be expressible with
+  `Effect.match`/`Effect.matchEffect` (or `Either.match` when an explicit
+  `Either` is required); manual `_tag` branching is prohibited.
+- **CA-003**: If feature scope includes asynchronous eventing, it MUST specify
+  Stream/event primitives (`Stream.async`, `PubSub`, `Queue`) and lifecycle
+  strategy (`acquireRelease`/`scoped`).
+- **CA-004**: Feature MUST define how protocol validation, server-side secret
+  handling, and barge-in behavior are preserved or explicitly marked N/A.
+
 ### Key Entities *(include if feature involves data)*
 
 - **[Entity 1]**: [What it represents, key attributes without implementation]

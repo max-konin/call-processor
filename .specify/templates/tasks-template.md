@@ -68,6 +68,9 @@ Examples of foundational tasks (adjust based on your project):
 - [ ] T007 Create base models/entities that all stories depend on
 - [ ] T008 Configure error handling and logging infrastructure
 - [ ] T009 Setup environment configuration management
+- [ ] T00X Define typed Effect error taxonomy and recovery strategy (`catchTag` / `catchTags`)
+- [ ] T00X Define resource lifecycle boundaries (`acquireRelease` / `scoped`) for long-lived handles
+- [ ] T00X Define async event model (`Stream.async`, `PubSub`, `Queue`) for ordered/fan-out flows
 
 **Checkpoint**: Foundation ready - user story implementation can now begin in parallel
 
@@ -246,6 +249,7 @@ With multiple developers:
 - [Story] label maps task to specific user story for traceability
 - Each user story should be independently completable and testable
 - Verify tests fail before implementing
+- Do not use manual `left._tag` / `right._tag` branching in implementation tasks
 - Commit after each task or logical group
 - Stop at any checkpoint to validate story independently
 - Avoid: vague tasks, same file conflicts, cross-story dependencies that break independence

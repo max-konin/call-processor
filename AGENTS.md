@@ -41,6 +41,37 @@ This project builds a real-time AI voice assistant using Bun and Effect.
 - Keep tests in `bun:test`, but run async checks through `Effect.runPromise` so failures stay in the Effect error model.
 - Mock `RealtimeTransportLayer` interface for unit tests (no real OpenAI calls).
 
+## Effect coding standards
+
+- Prefer direct `Effect` composition over converting to `Either` unless you must return an `Either` to callers.
+- Never branch on `left._tag` / `right._tag` manually.
+  - Use `Effect.match` / `Effect.matchEffect` for success/failure branching.
+  - Use `Either.match` or `Either.isLeft` / `Either.isRight` when working with explicit `Either` values.
+- Prefer typed recovery:
+  - Use `Effect.catchTag` / `Effect.catchTags` for tagged domain errors.
+  - Use `Effect.catchAll` only for broad fallback paths.
+- Keep error channels typed and explicit; avoid `unknown` in public service signatures when a concrete error type is known.
+- Use `Effect.gen` for multi-step workflows; use `pipe` + combinators (`map`, `flatMap`, `tap`) for short linear logic.
+- Resource safety is mandatory:
+  - Use `Effect.acquireRelease` / `Effect.scoped` for subscriptions, sockets, and file handles.
+  - Prefer `forkScoped` for child fibers tied to lifecycle; use `forkDaemon` only for intentional background work.
+- Concurrency defaults:
+  - Use `Effect.all(..., { concurrency })` for structured parallelism.
+  - Avoid ad-hoc `Promise.all` in service logic.
+- Streams and eventing:
+  - Represent push/event sources with `Stream.async`.
+  - Prefer `PubSub` + `Stream.fromPubSub` for fan-out.
+  - Prefer `Queue` for ordered single-consumer processing.
+- Retries and time behavior:
+  - Use `Effect.retry(Schedule...)` instead of manual loops/timeouts.
+  - Keep retry policies explicit at call sites.
+- Runtime boundaries:
+  - `Effect.runPromise` / `Runtime.runFork` only at app edges (HTTP/WS handlers, process entrypoints, tests).
+  - Do not call runtime runners inside domain services.
+- Logging and observability:
+  - Use `Effect.annotateLogs(...)` for context (`service`, `sessionId`, etc.).
+  - Keep log payloads structured and never log raw audio/base64.
+
 ## Expected workflow
 
 1. `/speckit.constitution`
@@ -50,6 +81,7 @@ This project builds a real-time AI voice assistant using Bun and Effect.
 5. `/speckit.implement`
 
 ## Active Technologies
+
 - TypeScript 5.9 (strict), Bun runtime + `effect` ^3.21, `@effect/platform` ^0.96, `@effect/platform-bun` ^0.89, `@effect/schema` ^0.75, `@openai/agents-realtime` ^0.7 (004-save-session-audio)
 - Local filesystem (per-session folder + inbound/outbound audio files + lightweight metadata) (004-save-session-audio)
 

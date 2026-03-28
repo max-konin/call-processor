@@ -4,6 +4,7 @@ node_modules/
 dist/
 build/
 coverage/
+.data/
 bun.lock
 package-lock.json
 yarn.lock

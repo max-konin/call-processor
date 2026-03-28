@@ -17,9 +17,9 @@
 
 **Purpose**: Prepare shared scaffolding for filesystem recording work.
 
-- [ ] T001 Add recording test fixture helpers in `src/testing/helpers.ts`
-- [ ] T002 Create audio persistence service test skeleton in `src/services/session-audio-store.test.ts`
-- [ ] T003 [P] Create audio persistence service scaffold in `src/services/session-audio-store.ts`
+- [x] T001 Add recording test fixture helpers in `src/testing/helpers.ts`
+- [x] T002 Create audio persistence service test skeleton in `src/services/session-audio-store.test.ts`
+- [x] T003 [P] Create audio persistence service scaffold in `src/services/session-audio-store.ts`
 
 ---
 
@@ -29,11 +29,11 @@
 
 **⚠️ CRITICAL**: No user story work starts before this phase is complete.
 
-- [ ] T004 Add failing config test for recordings root in `src/config/app-config.test.ts`
-- [ ] T005 Implement recordings root config parsing in `src/config/app-config.ts`
-- [ ] T006 Add `SessionAudioStore` service id to observability constants in `src/observability/logging.ts`
-- [ ] T007 Wire `SessionAudioStoreLive` into runtime composition in `src/layers/live.ts`
-- [ ] T008 Add no-protocol-delta regression test coverage in `src/protocol/messages.test.ts`
+- [x] T004 Add failing config test for recordings root in `src/config/app-config.test.ts`
+- [x] T005 Implement recordings root config parsing in `src/config/app-config.ts`
+- [x] T006 Add `SessionAudioStore` service id to observability constants in `src/observability/logging.ts`
+- [x] T007 Wire `SessionAudioStoreLive` into runtime composition in `src/layers/live.ts`
+- [x] T008 Add no-protocol-delta regression test coverage in `src/protocol/messages.test.ts`
 
 **Checkpoint**: Foundation ready - user story implementation can begin.
 
@@ -47,18 +47,18 @@
 
 ### Tests for User Story 1 (REQUIRED) ⚠️
 
-- [ ] T009 [US1] Add failing service tests for per-session folder creation and directional append in `src/services/session-audio-store.test.ts`
-- [ ] T010 [US1] Add failing service tests for WAV finalization and empty-direction suppression in `src/services/session-audio-store.test.ts`
-- [ ] T011 [US1] Add failing integration test for inbound/outbound persistence on `session-end` in `src/index.test.ts`
+- [x] T009 [US1] Add failing service tests for per-session folder creation and directional append in `src/services/session-audio-store.test.ts`
+- [x] T010 [US1] Add failing service tests for PCM persistence and empty-direction suppression in `src/services/session-audio-store.test.ts`
+- [x] T011 [US1] Add failing integration test for inbound/outbound persistence on `session-end` in `src/index.test.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T012 [US1] Implement per-session recording initialization and directory creation in `src/services/session-audio-store.ts`
-- [ ] T013 [US1] Implement inbound/outbound chunk append APIs in `src/services/session-audio-store.ts`
-- [ ] T014 [US1] Implement WAV finalization and close-on-end behavior in `src/services/session-audio-store.ts`
-- [ ] T015 [P] [US1] Initialize recording context on session create in `src/services/session-manager.ts`
-- [ ] T016 [US1] Finalize recordings on session destroy path in `src/services/session-manager.ts`
-- [ ] T017 [P] [US1] Hook inbound/outbound recording appends into runtime flow in `src/server/server-runtime.ts`
+- [x] T012 [US1] Implement per-session recording initialization and directory creation in `src/services/session-audio-store.ts`
+- [x] T013 [US1] Implement inbound/outbound chunk append APIs in `src/services/session-audio-store.ts`
+- [x] T014 [US1] Implement PCM finalize-on-end behavior in `src/services/session-audio-store.ts`
+- [x] T015 [P] [US1] Initialize recording context on session create in `src/services/session-manager.ts`
+- [x] T016 [US1] Finalize recordings on session destroy path in `src/services/session-manager.ts`
+- [x] T017 [P] [US1] Hook inbound/outbound recording appends into runtime flow in `src/server/server-runtime.ts`
 
 **Checkpoint**: User Story 1 is independently functional and testable.
 
@@ -72,14 +72,14 @@
 
 ### Tests for User Story 2 (REQUIRED) ⚠️
 
-- [ ] T018 [P] [US2] Add failing tests for deterministic safe-session-key mapping in `src/services/session-audio-store.test.ts`
-- [ ] T019 [US2] Add failing integration test for cross-session isolation under concurrent sessions in `src/index.test.ts`
+- [x] T018 [P] [US2] Add failing tests for deterministic safe-session-key mapping in `src/services/session-audio-store.test.ts`
+- [x] T019 [US2] Add failing integration test for cross-session isolation under concurrent sessions in `src/index.test.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T020 [US2] Implement deterministic filesystem-safe session key mapping in `src/services/session-audio-store.ts`
-- [ ] T021 [US2] Persist session-id mapping metadata for operator lookup in `src/services/session-audio-store.ts`
-- [ ] T022 [US2] Enforce per-session path isolation guards during append/finalize in `src/services/session-audio-store.ts`
+- [x] T020 [US2] Implement deterministic filesystem-safe session key mapping in `src/services/session-audio-store.ts`
+- [x] T021 [US2] Persist session-id mapping metadata for operator lookup in `src/services/session-audio-store.ts`
+- [x] T022 [US2] Enforce per-session path isolation guards during append/finalize in `src/services/session-audio-store.ts`
 
 **Checkpoint**: User Story 2 is independently functional and testable.
 
@@ -93,16 +93,16 @@
 
 ### Tests for User Story 3 (REQUIRED) ⚠️
 
-- [ ] T023 [P] [US3] Add failing integration test for non-fatal append failure during active session in `src/index.test.ts`
-- [ ] T024 [P] [US3] Add failing session lifecycle tests for finalize on disconnect-timeout and provider failure in `src/services/session-manager.test.ts`
-- [ ] T025 [US3] Add failing HTTP non-exposure regression test for recordings in `src/server/start-http-server.test.ts`
+- [x] T023 [P] [US3] Add failing integration test for non-fatal append failure during active session in `src/index.test.ts`
+- [x] T024 [P] [US3] Add failing session lifecycle tests for finalize on disconnect-timeout and provider failure in `src/services/session-manager.test.ts`
+- [x] T025 [US3] Add failing HTTP non-exposure regression test for recordings in `src/server/start-http-server.test.ts`
 
 ### Implementation for User Story 3
 
-- [ ] T026 [US3] Add non-fatal recording error handling with structured logs in `src/server/server-runtime.ts`
-- [ ] T027 [US3] Ensure finalize-on-timeout and finalize-on-provider-failure lifecycle handling in `src/services/session-manager.ts`
-- [ ] T028 [P] [US3] Emit persistence outcome events without audio payload data in `src/services/session-audio-store.ts`
-- [ ] T029 [P] [US3] Ensure recordings remain outside static file surface in `src/server/start-http-server.ts`
+- [x] T026 [US3] Add non-fatal recording error handling with structured logs in `src/server/server-runtime.ts`
+- [x] T027 [US3] Ensure finalize-on-timeout and finalize-on-provider-failure lifecycle handling in `src/services/session-manager.ts`
+- [x] T028 [P] [US3] Emit persistence outcome events without audio payload data in `src/services/session-audio-store.ts`
+- [x] T029 [P] [US3] Ensure recordings remain outside static file surface in `src/server/start-http-server.ts`
 
 **Checkpoint**: User Story 3 is independently functional and testable.
 
@@ -112,9 +112,9 @@
 
 **Purpose**: Final verification and documentation alignment across stories.
 
-- [ ] T030 [P] Update implementation notes for recording root and validation steps in `specs/004-save-session-audio/quickstart.md`
-- [ ] T031 [P] Update storage contract details if implementation diverges in `specs/004-save-session-audio/contracts/session-audio-storage.md`
-- [ ] T032 Run full quality gate commands and record outcomes in `specs/004-save-session-audio/tasks.md`
+- [x] T030 [P] Update implementation notes for recording root and validation steps in `specs/004-save-session-audio/quickstart.md`
+- [x] T031 [P] Update storage contract details if implementation diverges in `specs/004-save-session-audio/contracts/session-audio-storage.md`
+- [x] T032 Run full quality gate commands and record outcomes in `specs/004-save-session-audio/tasks.md`
 
 ---
 
@@ -206,3 +206,12 @@ Task: "T029 [US3] ... src/server/start-http-server.ts"
 2. Developer A drives US1 core persistence.
 3. Developer B prepares US2 mapping/isolation tests and implementation.
 4. Developer C prepares US3 resilience tests and runtime safeguards.
+
+---
+
+## Quality Gate Results
+
+- `bun test` - PASS
+- `bun run typecheck` - PASS
+- `bun run lint` - PASS
+- `bun run format:check` - PASS

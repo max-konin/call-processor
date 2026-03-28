@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events"
+import { mkdtempSync, rmSync } from "node:fs"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
 import type { ServerMessage } from "../protocol/messages"
 
 export class FakePeer {
@@ -45,4 +48,20 @@ export const emitFakeRealtimeEvent = (
   payload: unknown
 ): void => {
   session.emit(eventName, payload)
+}
+
+export function createTempDirectory(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), prefix))
+}
+
+export function removeDirectory(directoryPath: string): void {
+  rmSync(directoryPath, { recursive: true, force: true })
+}
+
+export function encodePcm16Samples(samples: ReadonlyArray<number>): string {
+  const buffer = Buffer.alloc(samples.length * 2)
+  samples.forEach((sample, index) => {
+    buffer.writeInt16LE(sample, index * 2)
+  })
+  return buffer.toString("base64")
 }

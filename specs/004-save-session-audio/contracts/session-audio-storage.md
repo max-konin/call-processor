@@ -18,8 +18,9 @@ Define the storage contract for session audio persistence. This feature does not
 ```text
 <recordings-root>/
 └── <safe-session-key>/
-    ├── inbound.wav      # Optional: present only when inbound audio exists
-    └── outbound.wav     # Optional: present only when outbound audio exists
+    ├── metadata.json    # Mapping + finalize metadata for operator lookup
+    ├── inbound.pcm      # Optional: present only when inbound audio exists
+    └── outbound.pcm     # Optional: present only when outbound audio exists
 ```
 
 ## Naming and Mapping Rules
@@ -30,7 +31,7 @@ Define the storage contract for session audio persistence. This feature does not
 
 ## File Format Contract
 
-- Both directions use the same standardized format: `wav-pcm16`.
+- Both directions use the same standardized format: `pcm-s16le`.
 - Zero-byte files MUST NOT be emitted.
 - If a direction has no captured audio, that direction file is omitted.
 
@@ -48,6 +49,7 @@ Define the storage contract for session audio persistence. This feature does not
 
 - Recording files MUST NOT be served via HTTP endpoints.
 - Recording files MUST NOT be written under static `public/` assets.
+- Requests under `/recordings` MUST return `404 Not Found`.
 - Raw audio payload/base64 content MUST NOT be logged.
 
 ## Protocol Impact

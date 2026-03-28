@@ -1,8 +1,14 @@
 import type { RealtimeSession } from "@openai/agents-realtime"
 import { Context, Duration, Effect, Fiber, Layer, Ref } from "effect"
-import { logInfoEvent, ServiceId } from "../observability/logging"
-import { SessionCreateError, SessionExpiredError, SessionNotFoundError } from "../protocol/errors"
+import { logErrorEvent, logInfoEvent, ServiceId } from "../observability/logging"
+import {
+  describeErrorMessage,
+  SessionCreateError,
+  SessionExpiredError,
+  SessionNotFoundError
+} from "../protocol/errors"
 import { RealtimeAgent } from "./realtime-agent"
+import { SessionAudioStore, type RecordingFinalizeReason } from "./session-audio-store"
 
 export type SessionStatus = "active" | "disconnected"
 
@@ -30,7 +36,7 @@ export interface SessionManagerService {
     clientId: string
   ) => Effect.Effect<void, SessionNotFoundError>
   readonly resume: (sessionId: string) => Effect.Effect<SessionInfo, SessionExpiredError>
-  readonly destroy: (sessionId: string) => Effect.Effect<void>
+  readonly destroy: (sessionId: string, reason?: RecordingFinalizeReason) => Effect.Effect<void>
   readonly onClientDisconnect: (sessionId: string) => Effect.Effect<void>
 }
 
@@ -45,11 +51,12 @@ export interface SessionManagerOptions {
 
 export const makeSessionManagerLayer = (
   options: Partial<SessionManagerOptions> = {}
-): Layer.Layer<SessionManager, never, RealtimeAgent> =>
+): Layer.Layer<SessionManager, never, RealtimeAgent | SessionAudioStore> =>
   Layer.effect(
     SessionManager,
     Effect.gen(function* () {
       const realtimeAgent = yield* RealtimeAgent
+      const sessionAudioStore = yield* SessionAudioStore
       const sessionsRef = yield* Ref.make(new Map<string, SessionEntry>())
       const resumeWindow = options.resumeWindow ?? "30 seconds"
 
@@ -75,6 +82,15 @@ export const makeSessionManagerLayer = (
             next.set(sessionId, entry)
             return next
           })
+
+          yield* sessionAudioStore.initializeSession(sessionId).pipe(
+            Effect.catchAll((error) =>
+              logErrorEvent(ServiceId.SessionManager, "recording.init.failed", {
+                sessionId,
+                errorMessage: describeErrorMessage(error) ?? "Unknown error"
+              })
+            )
+          )
 
           yield* logSessionEvent("session.created", sessionId, { clientId })
 
@@ -126,7 +142,7 @@ export const makeSessionManagerLayer = (
           yield* logSessionEvent("session.client.bound", sessionId, { clientId })
         })
 
-      const destroy: SessionManagerService["destroy"] = (sessionId) =>
+      const destroy: SessionManagerService["destroy"] = (sessionId, reason = "session-end") =>
         Effect.gen(function* () {
           const entry = yield* Ref.modify(sessionsRef, (sessions) => {
             const current = sessions.get(sessionId)
@@ -146,6 +162,16 @@ export const makeSessionManagerLayer = (
           if (entry.cleanupFiber) {
             yield* Fiber.interrupt(entry.cleanupFiber)
           }
+
+          yield* sessionAudioStore.finalizeSession(sessionId, reason).pipe(
+            Effect.catchAll((error) =>
+              logErrorEvent(ServiceId.SessionManager, "recording.finalize.failed", {
+                sessionId,
+                reason,
+                errorMessage: describeErrorMessage(error) ?? "Unknown error"
+              })
+            )
+          )
 
           yield* realtimeAgent.destroySession(entry.realtimeSession)
           yield* logSessionEvent("session.destroyed", sessionId)
@@ -167,6 +193,16 @@ export const makeSessionManagerLayer = (
           if (!entry) {
             return
           }
+
+          yield* sessionAudioStore.finalizeSession(sessionId, "disconnect-timeout").pipe(
+            Effect.catchAll((error) =>
+              logErrorEvent(ServiceId.SessionManager, "recording.finalize.failed", {
+                sessionId,
+                reason: "disconnect-timeout",
+                errorMessage: describeErrorMessage(error) ?? "Unknown error"
+              })
+            )
+          )
 
           yield* realtimeAgent.destroySession(entry.realtimeSession)
           yield* logSessionEvent("session.expired", sessionId)

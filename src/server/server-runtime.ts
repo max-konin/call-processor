@@ -1,11 +1,20 @@
-import { Effect, Ref } from "effect"
+import { Effect, Fiber, Ref, Stream } from "effect"
 import { LiveLayer } from "../layers/live"
-import { logDebugEvent, logErrorEvent, ServiceId } from "../observability/logging"
-import { toProtocolErrorPayload } from "../protocol/errors"
-import { type ClientMessage, type ServerMessage, validateClientMessage } from "../protocol/messages"
-import { RealtimeAgent, type SessionEvent } from "../services/realtime-agent"
+import { logDebugEvent, logErrorEvent, logInfoEvent, ServiceId } from "../observability/logging"
+import { describeErrorMessage, toProtocolErrorPayload } from "../protocol/errors"
+import {
+  type ClientMessage,
+  type ServerMessage,
+  type SessionEvent,
+  validateClientMessage
+} from "../protocol/messages"
+import { InterruptCoordinator } from "../services/interrupt-coordinator"
+import { RealtimeAgent } from "../services/realtime-agent"
+import { SessionAudioStore } from "../services/session-audio-store"
+import { SessionEventBus } from "../services/session-event-bus"
 import { SessionManager } from "../services/session-manager"
 import { TranscriptStore } from "../services/transcript-store"
+import { TtsProvider } from "../services/tts-provider"
 import { WebSocketTransport } from "../services/web-socket"
 
 export interface RuntimeClient {
@@ -19,28 +28,22 @@ export interface ServerRuntime {
   readonly onClientDisconnected: (clientId: string) => Effect.Effect<void>
 }
 
+interface SessionRuntimeState {
+  readonly eventFiber: Fiber.RuntimeFiber<void, unknown>
+  readonly ttsFiber: Fiber.RuntimeFiber<void, unknown>
+  readonly consumerFiber: Fiber.RuntimeFiber<void, unknown>
+}
+
 export const makeServerRuntime = Effect.gen(function* () {
   const sessionManager = yield* SessionManager
   const realtimeAgent = yield* RealtimeAgent
+  const sessionAudioStore = yield* SessionAudioStore
   const transport = yield* WebSocketTransport
   const transcriptStore = yield* TranscriptStore
-  const subscriptionsRef = yield* Ref.make<Map<string, () => void>>(new Map())
-
-  const detachSubscription = (sessionId: string): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      const subscription = yield* Ref.modify(subscriptionsRef, (subscriptions) => {
-        const current = subscriptions.get(sessionId)
-        if (!current) {
-          return [null, subscriptions] as const
-        }
-
-        const next = new Map(subscriptions)
-        next.delete(sessionId)
-        return [current, next] as const
-      })
-
-      subscription?.()
-    })
+  const eventBus = yield* SessionEventBus
+  const ttsProvider = yield* TtsProvider
+  const interruptCoordinator = yield* InterruptCoordinator
+  const runtimesRef = yield* Ref.make(new Map<string, SessionRuntimeState>())
 
   const sendProtocolError = (clientId: string, error: unknown): Effect.Effect<void> =>
     Effect.gen(function* () {
@@ -51,7 +54,7 @@ export const makeServerRuntime = Effect.gen(function* () {
         code: payload.code,
         message: payload.message,
         errorTag: describeErrorTag(error),
-        errorMessage: describeErrorMessage(error)
+        errorMessage: describeErrorMessage(error) ?? "Unknown error"
       })
 
       yield* transport.sendToClient(clientId, {
@@ -70,6 +73,31 @@ export const makeServerRuntime = Effect.gen(function* () {
     })
   }
 
+  function cleanupSessionRuntime(sessionId: string): Effect.Effect<void> {
+    return Effect.gen(function* () {
+      const state = yield* Ref.modify(runtimesRef, (runtimes) => {
+        const existing = runtimes.get(sessionId)
+        if (!existing) {
+          return [null, runtimes] as const
+        }
+
+        const next = new Map(runtimes)
+        next.delete(sessionId)
+        return [existing, next] as const
+      })
+
+      if (!state) {
+        return
+      }
+
+      yield* Fiber.interrupt(state.eventFiber)
+      yield* Fiber.interrupt(state.ttsFiber)
+      yield* Fiber.interrupt(state.consumerFiber)
+      yield* ttsProvider.disconnect(sessionId)
+      yield* eventBus.removeSession(sessionId)
+    })
+  }
+
   const withBoundSession = (
     clientId: string,
     effectForSession: (sessionId: string) => Effect.Effect<void, unknown>
@@ -85,10 +113,12 @@ export const makeServerRuntime = Effect.gen(function* () {
         return
       }
 
-      const result = yield* Effect.either(effectForSession(sessionId))
-      if (result._tag === "Left") {
-        yield* sendProtocolError(clientId, result.left)
-      }
+      yield* effectForSession(sessionId).pipe(
+        Effect.matchEffect({
+          onFailure: (error) => sendProtocolError(clientId, error),
+          onSuccess: () => Effect.void
+        })
+      )
     })
 
   const handleProviderFailure = (sessionId: string, message: string): Effect.Effect<void> =>
@@ -99,16 +129,40 @@ export const makeServerRuntime = Effect.gen(function* () {
         message
       })
       yield* transport.send(sessionId, { type: "assistant-audio-end", reason: "interrupted" })
-      yield* detachSubscription(sessionId)
+      yield* cleanupSessionRuntime(sessionId)
       yield* transport.unbindSession(sessionId)
-      yield* sessionManager.destroy(sessionId)
-      yield* logErrorEvent(ServiceId.ServerRuntime, "provider.unrecoverable", { sessionId })
+      yield* sessionManager.destroy(sessionId, "provider-failure")
+      yield* logErrorEvent(ServiceId.ServerRuntime, "provider.unrecoverable", {
+        sessionId,
+        message
+      })
     })
 
-  const forwardRealtimeEvent = (sessionId: string, event: SessionEvent): Effect.Effect<void> =>
+  const handleSessionEvent = (sessionId: string, event: SessionEvent): Effect.Effect<void> =>
     Effect.gen(function* () {
       switch (event.type) {
+        case "text-delta":
+          yield* ttsProvider.sendTextDelta(sessionId, event.delta)
+          return
+
+        case "text-done":
+          yield* ttsProvider.flush(sessionId)
+          return
+
+        case "vad-speech-started":
+          yield* interruptCoordinator.interrupt(sessionId)
+          return
+
         case "assistant-audio":
+          yield* sessionAudioStore.appendOutboundAudio(sessionId, event.data).pipe(
+            Effect.catchAll((error) =>
+              logErrorEvent(ServiceId.ServerRuntime, "recording.append.failed", {
+                sessionId,
+                direction: "outbound",
+                errorMessage: describeErrorMessage(error) ?? "Unknown error"
+              })
+            )
+          )
           yield* transport.send(sessionId, { type: "assistant-audio", data: event.data })
           return
 
@@ -119,7 +173,6 @@ export const makeServerRuntime = Effect.gen(function* () {
         case "assistant-transcript-final":
           yield* transport.send(sessionId, { type: "assistant-transcript", text: event.text })
           yield* appendTranscript(sessionId, "assistant", event.text)
-          yield* logDebugEvent(ServiceId.ServerRuntime, "transcript.assistant.final", { sessionId })
           return
 
         case "user-transcript-final":
@@ -129,29 +182,79 @@ export const makeServerRuntime = Effect.gen(function* () {
             isFinal: true
           })
           yield* appendTranscript(sessionId, "user", event.text)
-          yield* logDebugEvent(ServiceId.ServerRuntime, "transcript.user.final", { sessionId })
           return
 
         case "provider-unrecoverable":
           yield* handleProviderFailure(sessionId, event.message)
+          return
+
+        case "provider-error":
+          if (isBenignProviderError(event.message)) {
+            yield* logDebugEvent(ServiceId.ServerRuntime, "provider.error.ignored", {
+              sessionId,
+              message: event.message
+            })
+            return
+          }
+
+          yield* logErrorEvent(ServiceId.ServerRuntime, "provider.error", {
+            sessionId,
+            message: event.message
+          })
+          yield* transport.send(sessionId, {
+            type: "error",
+            code: "PROVIDER_CONNECTION_ERROR",
+            message: event.message
+          })
+          return
+
+        case "interrupt-requested":
+          return
       }
     })
 
-  function ensureRealtimeSubscription(sessionId: string) {
+  function ensureSessionRuntime(sessionId: string): Effect.Effect<void, unknown> {
     return Effect.gen(function* () {
-      const subscriptions = yield* Ref.get(subscriptionsRef)
-      if (subscriptions.has(sessionId)) {
+      const exists = yield* Ref.get(runtimesRef).pipe(
+        Effect.map((runtimes) => runtimes.has(sessionId))
+      )
+      if (exists) {
         return
       }
 
       const realtimeSession = yield* sessionManager.getRealtimeSession(sessionId)
-      const unsubscribe = yield* realtimeAgent.subscribe(realtimeSession, (event) =>
-        forwardRealtimeEvent(sessionId, event)
+      yield* ttsProvider.connect(sessionId)
+
+      const consumerFiber = yield* eventBus.stream(sessionId).pipe(
+        Effect.flatMap((sessionStream) =>
+          sessionStream.pipe(Stream.runForEach((event) => handleSessionEvent(sessionId, event)))
+        ),
+        Effect.forkDaemon
       )
 
-      yield* Ref.update(subscriptionsRef, (current) => {
-        const next = new Map(current)
-        next.set(sessionId, unsubscribe)
+      yield* Effect.yieldNow()
+
+      const ttsFiber = yield* ttsProvider.stream(sessionId).pipe(
+        Effect.flatMap((ttsStream) =>
+          ttsStream.pipe(Stream.runForEach((event) => eventBus.publish(sessionId, event)))
+        ),
+        Effect.forkDaemon
+      )
+
+      const eventFiber = yield* realtimeAgent.eventStream(realtimeSession).pipe(
+        Stream.runForEach((event) => eventBus.publish(sessionId, event)),
+        Effect.forkDaemon
+      )
+
+      yield* Effect.yieldNow()
+
+      yield* Ref.update(runtimesRef, (runtimes) => {
+        const next = new Map(runtimes)
+        next.set(sessionId, {
+          eventFiber,
+          ttsFiber,
+          consumerFiber
+        })
         return next
       })
     })
@@ -164,32 +267,58 @@ export const makeServerRuntime = Effect.gen(function* () {
     Effect.gen(function* () {
       const resumeSessionId = message.sessionId
       if (typeof resumeSessionId === "string") {
-        const resumed = yield* Effect.either(sessionManager.resume(resumeSessionId))
-        if (resumed._tag === "Left") {
-          yield* transport.sendToClient(clientId, { type: "session-expired", reason: "timeout" })
+        const resumed = yield* sessionManager.resume(resumeSessionId).pipe(
+          Effect.matchEffect({
+            onFailure: () =>
+              transport
+                .sendToClient(clientId, { type: "session-expired", reason: "timeout" })
+                .pipe(Effect.as<boolean | null>(null)),
+            onSuccess: () => Effect.succeed<boolean | null>(true)
+          })
+        )
+        if (resumed === null) {
           return
         }
 
         yield* sessionManager.bindClient(resumeSessionId, clientId)
         yield* transport.bindSession(clientId, resumeSessionId)
-        yield* ensureRealtimeSubscription(resumeSessionId)
         yield* transport.sendToClient(clientId, {
           type: "session-resumed",
           sessionId: resumeSessionId
         })
+        yield* logInfoEvent(ServiceId.ServerRuntime, "session.resumed.sent", {
+          clientId,
+          sessionId: resumeSessionId
+        })
+        yield* ensureSessionRuntime(resumeSessionId).pipe(
+          Effect.catchAll((error) => sendProtocolError(clientId, error)),
+          Effect.forkDaemon,
+          Effect.asVoid
+        )
         return
       }
 
       const session = yield* sessionManager.create(clientId)
       yield* transport.bindSession(clientId, session.sessionId)
-      yield* ensureRealtimeSubscription(session.sessionId)
       yield* transport.sendToClient(clientId, {
         type: "session-ack",
         sessionId: session.sessionId
       })
+      yield* logInfoEvent(ServiceId.ServerRuntime, "session.ack.sent", {
+        clientId,
+        sessionId: session.sessionId
+      })
+      yield* ensureSessionRuntime(session.sessionId).pipe(
+        Effect.catchAll((error) => sendProtocolError(clientId, error)),
+        Effect.forkDaemon,
+        Effect.asVoid
+      )
     })
 
-  function processClientMessage(clientId: string, message: ClientMessage) {
+  function processClientMessage(
+    clientId: string,
+    message: ClientMessage
+  ): Effect.Effect<void, unknown> {
     return Effect.gen(function* () {
       yield* logClientMessage(clientId, message)
 
@@ -201,6 +330,15 @@ export const makeServerRuntime = Effect.gen(function* () {
         case "audio-chunk":
           yield* withBoundSession(clientId, (sessionId) =>
             Effect.gen(function* () {
+              yield* sessionAudioStore.appendInboundAudio(sessionId, message.data).pipe(
+                Effect.catchAll((error) =>
+                  logErrorEvent(ServiceId.ServerRuntime, "recording.append.failed", {
+                    sessionId,
+                    direction: "inbound",
+                    errorMessage: describeErrorMessage(error) ?? "Unknown error"
+                  })
+                )
+              )
               const session = yield* sessionManager.getRealtimeSession(sessionId)
               yield* realtimeAgent.sendAudioChunk(session, message.data)
             })
@@ -209,23 +347,16 @@ export const makeServerRuntime = Effect.gen(function* () {
 
         case "interrupt":
           yield* withBoundSession(clientId, (sessionId) =>
-            Effect.gen(function* () {
-              const session = yield* sessionManager.getRealtimeSession(sessionId)
-              yield* realtimeAgent.interrupt(session)
-              yield* transport.send(sessionId, {
-                type: "assistant-audio-end",
-                reason: "interrupted"
-              })
-            })
+            interruptCoordinator.interrupt(sessionId)
           )
           return
 
         case "session-end":
           yield* withBoundSession(clientId, (sessionId) =>
             Effect.gen(function* () {
-              yield* detachSubscription(sessionId)
+              yield* cleanupSessionRuntime(sessionId)
               yield* transport.unbindSession(sessionId)
-              yield* sessionManager.destroy(sessionId)
+              yield* sessionManager.destroy(sessionId, "session-end")
             })
           )
       }
@@ -241,13 +372,18 @@ export const makeServerRuntime = Effect.gen(function* () {
   const onClientMessage: ServerRuntime["onClientMessage"] = (clientId, raw) =>
     Effect.gen(function* () {
       const payload = parseIncomingPayload(raw)
-      const decoded = yield* Effect.either(validateClientMessage(payload))
-      if (decoded._tag === "Left") {
-        yield* sendProtocolError(clientId, decoded.left)
+      const validated = yield* validateClientMessage(payload).pipe(
+        Effect.matchEffect({
+          onFailure: (error) =>
+            sendProtocolError(clientId, error).pipe(Effect.as<ClientMessage | null>(null)),
+          onSuccess: (message) => Effect.succeed<ClientMessage | null>(message)
+        })
+      )
+      if (validated === null) {
         return
       }
 
-      yield* processClientMessage(clientId, decoded.right).pipe(
+      yield* processClientMessage(clientId, validated).pipe(
         Effect.catchAll((error) => sendProtocolError(clientId, error))
       )
     })
@@ -283,28 +419,17 @@ function parseIncomingPayload(raw: unknown): unknown {
   }
 }
 
-function describeErrorMessage(error: unknown, depth = 0): string {
-  if (depth > 4) {
-    return "Unknown error"
+function isBenignProviderError(message: string): boolean {
+  const normalized = message.trim().toLowerCase()
+  if (normalized.length === 0) {
+    return true
   }
 
-  if (typeof error === "string" && error.length > 0) {
-    return error
-  }
-
-  if (typeof error === "object" && error !== null) {
-    const message = (error as { message?: unknown }).message
-    if (typeof message === "string" && message.length > 0) {
-      return message
-    }
-
-    const cause = (error as { cause?: unknown }).cause
-    if (cause !== undefined) {
-      return describeErrorMessage(cause, depth + 1)
-    }
-  }
-
-  return "Unknown error"
+  return (
+    normalized.includes("cancellation failed: no active response") ||
+    normalized === "error" ||
+    normalized.includes("response.cancel")
+  )
 }
 
 function describeErrorTag(error: unknown): string {

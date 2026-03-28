@@ -59,7 +59,7 @@ export const toProtocolErrorPayload = (error: unknown): ProtocolErrorPayload => 
   }
 
   if (error instanceof SessionCreateError) {
-    const causeMessage = extractErrorMessage(error.cause)
+    const causeMessage = describeErrorMessage(error.cause)
     return {
       code: "SESSION_CREATE_FAILED",
       message:
@@ -83,7 +83,7 @@ function shouldExposeErrorDetails(): boolean {
   return (process.env.NODE_ENV ?? "development").toLowerCase() !== "production"
 }
 
-function extractErrorMessage(error: unknown, depth = 0): string | null {
+export function describeErrorMessage(error: unknown, depth = 0): string | null {
   if (depth > 4) {
     return null
   }
@@ -107,7 +107,7 @@ function extractErrorMessage(error: unknown, depth = 0): string | null {
 
   const nestedCause = (error as { cause?: unknown }).cause
   if (nestedCause !== undefined) {
-    const message = extractErrorMessage(nestedCause, depth + 1)
+    const message = describeErrorMessage(nestedCause, depth + 1)
     if (message) {
       return message
     }
@@ -115,7 +115,7 @@ function extractErrorMessage(error: unknown, depth = 0): string | null {
 
   const nestedError = (error as { error?: unknown }).error
   if (nestedError !== undefined) {
-    const message = extractErrorMessage(nestedError, depth + 1)
+    const message = describeErrorMessage(nestedError, depth + 1)
     if (message) {
       return message
     }
@@ -123,7 +123,7 @@ function extractErrorMessage(error: unknown, depth = 0): string | null {
 
   const nestedReason = (error as { reason?: unknown }).reason
   if (nestedReason !== undefined) {
-    const message = extractErrorMessage(nestedReason, depth + 1)
+    const message = describeErrorMessage(nestedReason, depth + 1)
     if (message) {
       return message
     }

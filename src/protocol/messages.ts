@@ -1,6 +1,18 @@
 import { Effect, Schema } from "effect"
 import { ProtocolError } from "./errors"
 
+export type SessionEvent =
+  | { readonly type: "text-delta"; readonly delta: string }
+  | { readonly type: "text-done" }
+  | { readonly type: "user-transcript-final"; readonly text: string }
+  | { readonly type: "assistant-transcript-final"; readonly text: string }
+  | { readonly type: "vad-speech-started" }
+  | { readonly type: "provider-error"; readonly message: string }
+  | { readonly type: "provider-unrecoverable"; readonly message: string }
+  | { readonly type: "assistant-audio"; readonly data: string }
+  | { readonly type: "assistant-audio-end"; readonly reason: "completed" | "interrupted" }
+  | { readonly type: "interrupt-requested" }
+
 export const SessionStartMessage = Schema.Struct({
   type: Schema.Literal("session-start"),
   sessionId: Schema.optional(Schema.String)

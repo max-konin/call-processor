@@ -62,4 +62,11 @@ describe("startHttpServer static file serving", () => {
       expect(await response.text()).toBe("Forbidden")
     })
   })
+
+  it("does not expose files outside public directory", async () => {
+    await withTempPublicDirectory(async (publicDirectory) => {
+      const response = await serveStaticAsset("/recordings/inbound.pcm", publicDirectory)
+      expect(response.status).toBe(404)
+    })
+  })
 })

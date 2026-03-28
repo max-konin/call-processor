@@ -144,6 +144,15 @@ describe("protocol messages", () => {
 
       expect(encoded).toEqual(value)
     })
+
+    it("rejects recording-specific server message types to preserve protocol compatibility", () => {
+      expect(() =>
+        Schema.decodeUnknownSync(ServerMessage)({
+          type: "recording-ready",
+          sessionId: "session-1"
+        })
+      ).toThrow()
+    })
   })
 
   describe("client message union decode", () => {
