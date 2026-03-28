@@ -82,6 +82,9 @@ This project builds a real-time AI voice assistant using Bun and Effect.
 
 ## Active Technologies
 
+- TypeScript 5.9 (strict), Bun runtime + `effect` ^3.21, `@effect/platform` ^0.96, `@effect/platform-bun` ^0.89, `@effect/schema` ^0.75, `@openai/agents-realtime` ^0.7, `zod` ^3 (peer dep for tool parameter schemas) (005-agent-tools)
+- N/A — tools are stateless, no persistence (005-agent-tools)
+
 - TypeScript 5.9 (strict), Bun runtime + `effect` ^3.21, `@effect/platform` ^0.96, `@effect/platform-bun` ^0.89, `@effect/schema` ^0.75, `@openai/agents-realtime` ^0.7 (004-save-session-audio)
 - Local filesystem (per-session folder + inbound/outbound audio files + lightweight metadata) (004-save-session-audio)
 

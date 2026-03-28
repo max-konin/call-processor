@@ -21,6 +21,15 @@ export class SessionCreateError extends Data.TaggedError("SessionCreateError")<{
   readonly cause: unknown
 }> {}
 
+export class WeatherApiError extends Data.TaggedError("WeatherApiError")<{
+  readonly message: string
+  readonly cause: unknown
+}> {}
+
+export class LocationNotFoundError extends Data.TaggedError("LocationNotFoundError")<{
+  readonly location: string
+}> {}
+
 export class ProtocolError extends Data.TaggedError("ProtocolError")<{
   readonly message: string
   readonly raw: unknown

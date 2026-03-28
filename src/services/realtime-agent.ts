@@ -13,6 +13,7 @@ import { isBenignProviderError } from "../protocol/benign-errors"
 import { isRecord, safeJson } from "../protocol/helpers"
 import { ConnectionError } from "../protocol/errors"
 import type { SessionEvent } from "../protocol/messages"
+import { makeAgentTools } from "./agent-tools"
 
 export interface RealtimeAgentService {
   readonly createSession: (
@@ -38,9 +39,9 @@ interface RealtimeAgentServiceOptions {
 }
 
 type EventSource = {
-  readonly on?: (eventName: string, listener: (payload: unknown) => void) => void
-  readonly off?: (eventName: string, listener: (payload: unknown) => void) => void
-  readonly removeListener?: (eventName: string, listener: (payload: unknown) => void) => void
+  readonly on?: (eventName: string, listener: (...args: unknown[]) => void) => void
+  readonly off?: (eventName: string, listener: (...args: unknown[]) => void) => void
+  readonly removeListener?: (eventName: string, listener: (...args: unknown[]) => void) => void
 }
 
 const defaultSessionConfig: Partial<RealtimeSessionOptions<unknown>> = {
@@ -70,7 +71,9 @@ const subscribedEvents = [
   "audio_interrupted",
   "provider_unrecoverable",
   "transport.error",
-  "error"
+  "error",
+  "agent_tool_start",
+  "agent_tool_end"
 ] as const
 
 export function makeRealtimeAgentService(
@@ -82,7 +85,8 @@ export function makeRealtimeAgentService(
     if (!cachedAgent) {
       cachedAgent = new OpenAIRealtimeAgent({
         name: "upfirst-assistant",
-        instructions: "You are a helpful voice assistant."
+        instructions: "You are a helpful voice assistant.",
+        tools: makeAgentTools()
       })
     }
 
@@ -150,19 +154,88 @@ export function makeRealtimeAgentService(
     })
   }
 
+  function extractStringField(obj: unknown, field: string): string | undefined {
+    if (!isRecord(obj)) return undefined
+    const value = obj[field]
+    return typeof value === "string" ? value : undefined
+  }
+
+  function extractCallId(details: unknown): string {
+    if (!isRecord(details)) return ""
+    const toolCall = details["toolCall"]
+    if (!isRecord(toolCall)) return ""
+    const callId = toolCall["callId"]
+    return typeof callId === "string" ? callId : ""
+  }
+
   function eventStream(session: RealtimeSession<unknown>): Stream.Stream<SessionEvent> {
+    // Scoped per-session to avoid cross-session leaks and ensure cleanup on teardown.
+    const toolStartTimes = new Map<string, number>()
+
+    // Effect.runSync is used here at a runtime boundary (SDK event callback → Effect logging).
+    // Tool lifecycle events are observability-only and do not produce SessionEvent values.
+    function handleToolLifecycleEvent(eventName: string, args: unknown[]): void {
+      // args: [context, agent, tool, ...rest]
+      const toolArg = args[2]
+      const toolName = extractStringField(toolArg, "name") ?? "unknown"
+
+      if (eventName === "agent_tool_start") {
+        const details = args[3]
+        const callId = extractCallId(details)
+        if (callId) {
+          toolStartTimes.set(callId, Date.now())
+        }
+
+        Effect.runSync(
+          Effect.log("Agent tool invocation started").pipe(
+            Effect.annotateLogs("service", ServiceId.RealtimeAgent),
+            Effect.annotateLogs("toolName", toolName),
+            Effect.annotateLogs("callId", callId)
+          )
+        )
+      }
+
+      if (eventName === "agent_tool_end") {
+        const result = typeof args[3] === "string" ? args[3] : ""
+        const details = args[4]
+        const callId = extractCallId(details)
+
+        const startTime = callId ? toolStartTimes.get(callId) : undefined
+        const durationMs = startTime !== undefined ? Date.now() - startTime : undefined
+        if (callId) {
+          toolStartTimes.delete(callId)
+        }
+
+        const resultStatus = result.length > 0 ? "success" : "empty"
+
+        Effect.runSync(
+          Effect.log("Agent tool invocation ended").pipe(
+            Effect.annotateLogs("service", ServiceId.RealtimeAgent),
+            Effect.annotateLogs("toolName", toolName),
+            Effect.annotateLogs("callId", callId),
+            Effect.annotateLogs("resultStatus", resultStatus),
+            Effect.annotateLogs("durationMs", String(durationMs ?? "unknown"))
+          )
+        )
+      }
+    }
     return Stream.asyncPush((emit) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const source = session as unknown as EventSource
           const listeners: Array<{
             readonly eventName: string
-            readonly listener: (p: unknown) => void
+            readonly listener: (...args: unknown[]) => void
           }> = []
 
           for (const eventName of subscribedEvents) {
-            const listener = (payload: unknown): void => {
-              const events = mapProviderEvent(eventName, payload)
+            const listener = (...args: unknown[]): void => {
+              if (eventName === "agent_tool_start" || eventName === "agent_tool_end") {
+                handleToolLifecycleEvent(eventName, args)
+                return
+              }
+
+              const events = mapProviderEvent(eventName, args[0])
               for (const event of events) {
                 emit.single(event)
               }
@@ -185,6 +258,7 @@ export function makeRealtimeAgentService(
 
               source.removeListener?.(eventName, listener)
             })
+            toolStartTimes.clear()
           })
       )
     )
