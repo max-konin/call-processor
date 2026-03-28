@@ -12,6 +12,7 @@ import {
   SessionAckMessage,
   SessionEndMessage,
   SessionExpiredMessage,
+  SessionReadyMessage,
   SessionResumedMessage,
   SessionStartMessage,
   UserTranscriptMessage,
@@ -133,6 +134,14 @@ describe("protocol messages", () => {
       const value = { type: "session-resumed", sessionId: "session-1" } as const
       const decoded = Schema.decodeUnknownSync(SessionResumedMessage)(value)
       const encoded = Schema.encodeSync(SessionResumedMessage)(decoded)
+
+      expect(encoded).toEqual(value)
+    })
+
+    it("round-trips session-ready payload", () => {
+      const value = { type: "session-ready", sessionId: "session-1" } as const
+      const decoded = Schema.decodeUnknownSync(SessionReadyMessage)(value)
+      const encoded = Schema.encodeSync(SessionReadyMessage)(decoded)
 
       expect(encoded).toEqual(value)
     })

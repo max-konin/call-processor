@@ -14,6 +14,10 @@
 - Q: Who can access recordings through HTTP endpoints? → A: Recordings are not exposed through the HTTP server.
 - Q: Which recording format should be used for saved files? → A: Use one standardized playback-friendly format for all sessions.
 
+### Session 2026-03-28
+
+- Implementation note: Runtime now uses OpenAI text output + ElevenLabs TTS synthesis; recording requirements remain unchanged and apply to inbound and outbound PCM persisted by the server.
+
 ## User Scenarios & Testing _(mandatory)_
 
 ### User Story 1 - Save both audio directions per session (Priority: P1)

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect"
+import { Context, Effect, Layer, PubSub, Stream, SynchronizedRef } from "effect"
 import type { SessionEvent } from "../protocol/messages"
 
 export interface SessionEventBusService {
@@ -15,22 +15,24 @@ export class SessionEventBus extends Context.Tag("SessionEventBus")<
 export const SessionEventBusLive = Layer.effect(
   SessionEventBus,
   Effect.gen(function* () {
-    const busesRef = yield* Ref.make(new Map<string, PubSub.PubSub<SessionEvent>>())
+    const busesRef = yield* SynchronizedRef.make(new Map<string, PubSub.PubSub<SessionEvent>>())
 
     function ensureBus(sessionId: string): Effect.Effect<PubSub.PubSub<SessionEvent>> {
-      return Effect.gen(function* () {
-        const existing = yield* Ref.get(busesRef).pipe(Effect.map((buses) => buses.get(sessionId)))
+      return SynchronizedRef.modifyEffect(busesRef, (buses) => {
+        const existing = buses.get(sessionId)
         if (existing) {
-          return existing
+          return Effect.succeed<
+            [PubSub.PubSub<SessionEvent>, Map<string, PubSub.PubSub<SessionEvent>>]
+          >([existing, buses])
         }
 
-        const created = yield* PubSub.unbounded<SessionEvent>()
-        yield* Ref.update(busesRef, (buses) => {
-          const next = new Map(buses)
-          next.set(sessionId, created)
-          return next
-        })
-        return created
+        return PubSub.unbounded<SessionEvent>().pipe(
+          Effect.map((created) => {
+            const next = new Map(buses)
+            next.set(sessionId, created)
+            return [created, next] as const
+          })
+        )
       })
     }
 
@@ -42,7 +44,7 @@ export const SessionEventBusLive = Layer.effect(
 
     const removeSession: SessionEventBusService["removeSession"] = (sessionId) =>
       Effect.gen(function* () {
-        const removed = yield* Ref.modify(busesRef, (buses) => {
+        const removed = yield* SynchronizedRef.modify(busesRef, (buses) => {
           const bus = buses.get(sessionId)
           if (!bus) {
             return [null, buses] as const

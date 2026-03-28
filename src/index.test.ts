@@ -223,6 +223,7 @@ describe("server runtime integration", () => {
     )
 
     expect(peer.messages[0]?.type).toBe("session-ack")
+    expect(peer.messages.some((message) => message.type === "session-ready")).toBe(true)
   })
 
   it("forwards inbound audio chunks to realtime session", async () => {
@@ -265,14 +266,21 @@ describe("server runtime integration", () => {
       throw new Error("missing session ack")
     }
 
+    realtimeMock.emit(ack.sessionId, { type: "text-delta", delta: "hello" })
+    realtimeMock.emit(ack.sessionId, { type: "text-done" })
+
     await assertEventually(
       Effect.gen(function* () {
-        realtimeMock.emit(ack.sessionId, { type: "text-delta", delta: "hello" })
-        realtimeMock.emit(ack.sessionId, { type: "text-done" })
-
         const hasAudio = peer.messages.some((message) => message.type === "assistant-audio")
         if (!hasAudio) {
           yield* Effect.fail("audio not forwarded yet")
+        }
+
+        const hasTranscript = peer.messages.some(
+          (message) => message.type === "assistant-transcript" && message.text === "hello"
+        )
+        if (!hasTranscript) {
+          yield* Effect.fail("assistant transcript not forwarded yet")
         }
       })
     )
@@ -294,8 +302,17 @@ describe("server runtime integration", () => {
 
     await assertEventually(
       Effect.gen(function* () {
-        yield* server.onClientMessage("client-a", { type: "interrupt" })
+        const hasReady = peer.messages.some((message) => message.type === "session-ready")
+        if (!hasReady) {
+          yield* Effect.fail("missing session-ready")
+        }
+      })
+    )
 
+    await Effect.runPromise(server.onClientMessage("client-a", { type: "interrupt" }))
+
+    await assertEventually(
+      Effect.gen(function* () {
         const hasInterrupted = peer.messages.some(
           (message) => message.type === "assistant-audio-end" && message.reason === "interrupted"
         )
@@ -323,13 +340,13 @@ describe("server runtime integration", () => {
       throw new Error("missing session ack")
     }
 
+    realtimeMock.emit(ack.sessionId, {
+      type: "provider-unrecoverable",
+      message: "provider down"
+    })
+
     await assertEventually(
       Effect.gen(function* () {
-        realtimeMock.emit(ack.sessionId, {
-          type: "provider-unrecoverable",
-          message: "provider down"
-        })
-
         const hasError = peer.messages.some(
           (message) => message.type === "error" && message.code === "PROVIDER_CONNECTION_ERROR"
         )

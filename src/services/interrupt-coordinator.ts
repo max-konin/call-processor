@@ -5,7 +5,7 @@ import { RealtimeAgent } from "./realtime-agent"
 import { TtsProvider } from "./tts-provider"
 
 export interface InterruptCoordinatorService {
-  readonly interrupt: (sessionId: string) => Effect.Effect<void>
+  readonly interrupt: (sessionId: string) => Effect.Effect<void, unknown>
 }
 
 export class InterruptCoordinator extends Context.Tag("InterruptCoordinator")<

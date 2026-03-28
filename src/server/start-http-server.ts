@@ -99,7 +99,20 @@ export const startHttpServer = Effect.scoped(
 
     yield* logInfoEvent(ServiceId.ServerRuntime, "server.started", { port })
 
-    yield* Effect.addFinalizer(() => Effect.sync(() => server.stop()))
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        for (const [, state] of clientQueues) {
+          if (state.fiber) {
+            yield* Fiber.interrupt(state.fiber)
+          }
+          yield* Queue.shutdown(state.queue)
+        }
+        clientQueues.clear()
+        yield* Effect.sync(() => {
+          void server.stop()
+        })
+      })
+    )
     yield* Effect.never
   })
 )

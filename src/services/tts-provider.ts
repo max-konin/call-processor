@@ -1,15 +1,16 @@
-import { Chunk, Context, Effect, Layer, Ref, Stream } from "effect"
+import { Chunk, Context, Data, Effect, Layer, Ref, Stream, SynchronizedRef } from "effect"
 import { AppConfigService } from "../config/app-config"
 import { logErrorEvent, ServiceId } from "../observability/logging"
+import { isRecord } from "../protocol/helpers"
 import type { SessionEvent } from "../protocol/messages"
 
 export interface TtsProviderService {
   readonly connect: (sessionId: string) => Effect.Effect<void, unknown>
   readonly disconnect: (sessionId: string) => Effect.Effect<void>
-  readonly stream: (sessionId: string) => Effect.Effect<Stream.Stream<SessionEvent>>
-  readonly sendTextDelta: (sessionId: string, text: string) => Effect.Effect<void>
-  readonly flush: (sessionId: string) => Effect.Effect<void>
-  readonly interrupt: (sessionId: string) => Effect.Effect<void>
+  readonly stream: (sessionId: string) => Effect.Effect<Stream.Stream<SessionEvent>, unknown>
+  readonly sendTextDelta: (sessionId: string, text: string) => Effect.Effect<void, unknown>
+  readonly flush: (sessionId: string) => Effect.Effect<void, unknown>
+  readonly interrupt: (sessionId: string) => Effect.Effect<void, unknown>
 }
 
 export class TtsProvider extends Context.Tag("TtsProvider")<TtsProvider, TtsProviderService>() {}
@@ -21,14 +22,20 @@ interface TtsProviderOptions {
   readonly wsFactory?: (url: string) => WebSocket
 }
 
-type MutableSessionSocketState = {
-  socket: WebSocket
-  activeContextId: string | null
+interface SessionSocketState {
+  readonly socket: WebSocket
+  readonly contextIdRef: Ref.Ref<string | null>
 }
+
+class TtsProviderConnectError extends Data.TaggedError("TtsProviderConnectError")<{
+  readonly message: string
+}> {}
 
 const LOW_LATENCY_CHUNK_SCHEDULE = [50, 50, 50, 50] as const
 
-export function makeTtsProviderService(options: TtsProviderOptions): TtsProviderService {
+export function makeTtsProviderService(
+  options: TtsProviderOptions
+): Effect.Effect<TtsProviderService> {
   const wsFactory =
     options.wsFactory ??
     ((url: string) =>
@@ -38,201 +45,195 @@ export function makeTtsProviderService(options: TtsProviderOptions): TtsProvider
         }
       } as unknown as string | string[]))
 
-  return Effect.runSync(
-    Effect.gen(function* () {
-      const sessionsRef = yield* Ref.make(new Map<string, MutableSessionSocketState>())
+  return Effect.gen(function* () {
+    const sessionsRef = yield* SynchronizedRef.make(new Map<string, SessionSocketState>())
 
-      function websocketUrl(): string {
-        const url = new URL(
-          `wss://api.elevenlabs.io/v1/text-to-speech/${options.voiceId}/multi-stream-input`
-        )
-        url.searchParams.set("output_format", "pcm_24000")
-        url.searchParams.set("model_id", options.modelId)
-        return url.toString()
-      }
+    function websocketUrl(): string {
+      const url = new URL(
+        `wss://api.elevenlabs.io/v1/text-to-speech/${options.voiceId}/multi-stream-input`
+      )
+      url.searchParams.set("output_format", "pcm_24000")
+      url.searchParams.set("model_id", options.modelId)
+      return url.toString()
+    }
 
-      function ensureConnected(sessionId: string): Effect.Effect<MutableSessionSocketState> {
-        return Effect.gen(function* () {
-          const existing = yield* Ref.get(sessionsRef).pipe(
-            Effect.map((sessions) => sessions.get(sessionId))
-          )
-          if (existing) {
-            return existing
-          }
+    function ensureConnected(
+      sessionId: string
+    ): Effect.Effect<SessionSocketState, TtsProviderConnectError> {
+      return SynchronizedRef.modifyEffect(sessionsRef, (sessions) => {
+        const existing = sessions.get(sessionId)
+        if (existing) {
+          return Effect.succeed<[SessionSocketState, Map<string, SessionSocketState>]>([
+            existing,
+            sessions
+          ])
+        }
 
-          const socket = yield* connectSocket(websocketUrl(), wsFactory)
-          const created: MutableSessionSocketState = {
-            socket,
-            activeContextId: null
-          }
-          yield* Ref.update(sessionsRef, (sessions) => {
+        return connectSocket(websocketUrl(), wsFactory).pipe(
+          Effect.flatMap((socket) =>
+            Ref.make<string | null>(null).pipe(
+              Effect.map((contextIdRef) => ({ socket, contextIdRef }))
+            )
+          ),
+          Effect.map((created) => {
             const next = new Map(sessions)
             next.set(sessionId, created)
-            return next
+            return [created, next] as const
           })
-
-          return created
-        })
-      }
-
-      const connect: TtsProviderService["connect"] = (sessionId) =>
-        ensureConnected(sessionId).pipe(
-          Effect.timeoutFail({
-            duration: "5 seconds",
-            onTimeout: () => new Error("ElevenLabs websocket connect timeout")
-          }),
-          Effect.tapError((error) =>
-            logErrorEvent(ServiceId.TtsProvider, "websocket.connect.failed", {
-              sessionId,
-              errorMessage: String(error)
-            })
-          ),
-          Effect.asVoid
         )
+      })
+    }
 
-      const disconnect: TtsProviderService["disconnect"] = (sessionId) =>
-        Effect.gen(function* () {
-          const removed = yield* Ref.modify(sessionsRef, (sessions) => {
-            const existing = sessions.get(sessionId)
-            if (!existing) {
-              return [null, sessions] as const
+    const connect: TtsProviderService["connect"] = (sessionId) =>
+      ensureConnected(sessionId).pipe(
+        Effect.timeoutFail({
+          duration: "5 seconds",
+          onTimeout: () =>
+            new TtsProviderConnectError({ message: "ElevenLabs websocket connect timeout" })
+        }),
+        Effect.tapError((error) =>
+          logErrorEvent(ServiceId.TtsProvider, "websocket.connect.failed", {
+            sessionId,
+            errorMessage: String(error)
+          })
+        ),
+        Effect.asVoid
+      )
+
+    const disconnect: TtsProviderService["disconnect"] = (sessionId) =>
+      Effect.gen(function* () {
+        const removed = yield* SynchronizedRef.modify(sessionsRef, (sessions) => {
+          const existing = sessions.get(sessionId)
+          if (!existing) {
+            return [null, sessions] as const
+          }
+
+          const next = new Map(sessions)
+          next.delete(sessionId)
+          return [existing, next] as const
+        })
+
+        if (removed) {
+          removed.socket.close()
+        }
+      })
+
+    const stream: TtsProviderService["stream"] = (sessionId) =>
+      ensureConnected(sessionId).pipe(
+        Effect.map((state) =>
+          Stream.async<SessionEvent>((emit) => {
+            function onMessage(event: MessageEvent<unknown>): void {
+              const parsed = parseTtsMessage(event.data)
+              if (!parsed) {
+                return
+              }
+
+              void emit(Effect.succeed(Chunk.of(parsed)))
             }
 
-            const next = new Map(sessions)
-            next.delete(sessionId)
-            return [existing, next] as const
-          })
-
-          if (removed) {
-            removed.socket.close()
-          }
-        })
-
-      const stream: TtsProviderService["stream"] = (sessionId) =>
-        ensureConnected(sessionId).pipe(
-          Effect.map((state) =>
-            Stream.async<SessionEvent>((emit) => {
-              function onMessage(event: MessageEvent<unknown>): void {
-                const parsed = parseTtsMessage(event.data)
-                if (!parsed) {
-                  return
-                }
-
-                void emit(Effect.succeed(Chunk.of(parsed)))
-              }
-
-              function onError(): void {
-                void Effect.runFork(
-                  logErrorEvent(ServiceId.TtsProvider, "websocket.error", { sessionId })
+            function onError(): void {
+              void emit(
+                Effect.succeed(
+                  Chunk.of({
+                    type: "provider-unrecoverable",
+                    message: "ElevenLabs websocket error"
+                  } satisfies SessionEvent)
                 )
-                void emit(
-                  Effect.succeed(
-                    Chunk.of({
-                      type: "provider-unrecoverable",
-                      message: "ElevenLabs websocket error"
-                    } satisfies SessionEvent)
-                  )
-                )
-              }
-
-              function onClose(event: CloseEvent): void {
-                if (event.code === 1000) {
-                  return
-                }
-
-                const reason = event.reason && event.reason.length > 0 ? event.reason : "ws closed"
-                void Effect.runFork(
-                  logErrorEvent(ServiceId.TtsProvider, "websocket.closed", {
-                    sessionId,
-                    code: event.code,
-                    reason
-                  })
-                )
-                void emit(
-                  Effect.succeed(
-                    Chunk.of({
-                      type: "provider-unrecoverable",
-                      message: `ElevenLabs websocket closed (${event.code}): ${reason}`
-                    } satisfies SessionEvent)
-                  )
-                )
-              }
-
-              state.socket.addEventListener("message", onMessage)
-              state.socket.addEventListener("error", onError)
-              state.socket.addEventListener("close", onClose)
-
-              return Effect.sync(() => {
-                state.socket.removeEventListener("message", onMessage)
-                state.socket.removeEventListener("error", onError)
-                state.socket.removeEventListener("close", onClose)
-              })
-            })
-          )
-        )
-
-      const sendTextDelta: TtsProviderService["sendTextDelta"] = (sessionId, text) =>
-        Effect.gen(function* () {
-          if (text.length === 0) {
-            return
-          }
-
-          const state = yield* ensureConnected(sessionId)
-          const contextId = ensureContextId(state)
-          sendJson(state.socket, {
-            context_id: contextId,
-            text,
-            generation_config: {
-              chunk_length_schedule: LOW_LATENCY_CHUNK_SCHEDULE
+              )
             }
-          })
-        })
 
-      const flush: TtsProviderService["flush"] = (sessionId) =>
-        Effect.gen(function* () {
-          const state = yield* ensureConnected(sessionId)
-          if (!state.activeContextId) {
-            return
+            function onClose(event: CloseEvent): void {
+              if (event.code === 1000) {
+                return
+              }
+
+              const reason = event.reason && event.reason.length > 0 ? event.reason : "ws closed"
+              void emit(
+                Effect.succeed(
+                  Chunk.of({
+                    type: "provider-unrecoverable",
+                    message: `ElevenLabs websocket closed (${event.code}): ${reason}`
+                  } satisfies SessionEvent)
+                )
+              )
+            }
+
+            state.socket.addEventListener("message", onMessage)
+            state.socket.addEventListener("error", onError)
+            state.socket.addEventListener("close", onClose)
+
+            return Effect.sync(() => {
+              state.socket.removeEventListener("message", onMessage)
+              state.socket.removeEventListener("error", onError)
+              state.socket.removeEventListener("close", onClose)
+            })
+          })
+        )
+      )
+
+    const sendTextDelta: TtsProviderService["sendTextDelta"] = (sessionId, text) =>
+      Effect.gen(function* () {
+        if (text.length === 0) {
+          return
+        }
+
+        const state = yield* ensureConnected(sessionId)
+        const contextId = yield* ensureContextId(state.contextIdRef)
+        sendJson(state.socket, {
+          context_id: contextId,
+          text,
+          generation_config: {
+            chunk_length_schedule: LOW_LATENCY_CHUNK_SCHEDULE
           }
-
-          sendJson(state.socket, {
-            context_id: state.activeContextId,
-            text: " ",
-            flush: true
-          })
         })
+      })
 
-      const interrupt: TtsProviderService["interrupt"] = (sessionId) =>
-        Effect.gen(function* () {
-          const state = yield* ensureConnected(sessionId)
-          if (!state.activeContextId) {
-            return
-          }
+    const flush: TtsProviderService["flush"] = (sessionId) =>
+      Effect.gen(function* () {
+        const state = yield* ensureConnected(sessionId)
+        const contextId = yield* Ref.get(state.contextIdRef)
+        if (!contextId) {
+          return
+        }
 
-          sendJson(state.socket, {
-            context_id: state.activeContextId,
-            close_context: true
-          })
-          state.activeContextId = null
+        sendJson(state.socket, {
+          context_id: contextId,
+          text: " ",
+          flush: true
         })
+      })
 
-      return {
-        connect,
-        disconnect,
-        stream,
-        sendTextDelta,
-        flush,
-        interrupt
-      }
-    })
-  )
+    const interrupt: TtsProviderService["interrupt"] = (sessionId) =>
+      Effect.gen(function* () {
+        const state = yield* ensureConnected(sessionId)
+        const contextId = yield* Ref.get(state.contextIdRef)
+        if (!contextId) {
+          return
+        }
+
+        sendJson(state.socket, {
+          context_id: contextId,
+          close_context: true
+        })
+        yield* Ref.set(state.contextIdRef, null)
+      })
+
+    return {
+      connect,
+      disconnect,
+      stream,
+      sendTextDelta,
+      flush,
+      interrupt
+    }
+  })
 }
 
 export const TtsProviderLive = Layer.effect(
   TtsProvider,
   Effect.gen(function* () {
     const config = yield* AppConfigService
-    return makeTtsProviderService({
+    return yield* makeTtsProviderService({
       apiKey: config.elevenLabsApiKey,
       voiceId: config.elevenLabsVoiceId,
       modelId: config.elevenLabsModelId
@@ -243,8 +244,8 @@ export const TtsProviderLive = Layer.effect(
 function connectSocket(
   url: string,
   wsFactory: (url: string) => WebSocket
-): Effect.Effect<WebSocket, never> {
-  return Effect.async<WebSocket>((resume) => {
+): Effect.Effect<WebSocket, TtsProviderConnectError> {
+  return Effect.async<WebSocket, TtsProviderConnectError>((resume) => {
     const socket = wsFactory(url)
 
     if (socket.readyState === WebSocket.OPEN) {
@@ -259,7 +260,11 @@ function connectSocket(
 
     function onError(): void {
       cleanup()
-      resume(Effect.succeed(socket))
+      resume(
+        Effect.fail(
+          new TtsProviderConnectError({ message: "ElevenLabs websocket connection failed" })
+        )
+      )
     }
 
     function cleanup(): void {
@@ -278,12 +283,15 @@ function sendJson(socket: WebSocket, payload: unknown): void {
   socket.send(JSON.stringify(payload))
 }
 
-function ensureContextId(state: MutableSessionSocketState): string {
-  if (!state.activeContextId) {
-    state.activeContextId = crypto.randomUUID()
-  }
+function ensureContextId(contextIdRef: Ref.Ref<string | null>): Effect.Effect<string> {
+  return Ref.modify(contextIdRef, (current) => {
+    if (current) {
+      return [current, current] as const
+    }
 
-  return state.activeContextId
+    const created = crypto.randomUUID()
+    return [created, created] as const
+  })
 }
 
 function parseTtsMessage(data: unknown): SessionEvent | null {
@@ -324,8 +332,4 @@ function parsePayload(data: unknown): Record<string, unknown> | null {
   }
 
   return null
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
 }

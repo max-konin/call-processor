@@ -8,7 +8,9 @@ import {
 } from "@openai/agents-realtime"
 import { Context, Effect, Layer, Stream } from "effect"
 import { AppConfigService } from "../config/app-config"
-import { logDebugEvent, logErrorEvent, ServiceId } from "../observability/logging"
+import { logErrorEvent, ServiceId } from "../observability/logging"
+import { isBenignProviderError } from "../protocol/benign-errors"
+import { isRecord, safeJson } from "../protocol/helpers"
 import { ConnectionError } from "../protocol/errors"
 import type { SessionEvent } from "../protocol/messages"
 
@@ -241,22 +243,8 @@ function mapProviderEvent(eventName: string, payload: unknown): Array<SessionEve
   if (eventName === "transport.error" || eventName === "error") {
     const message = describeProviderMessage(payload)
     if (isBenignProviderError(payload, message)) {
-      void Effect.runFork(
-        logDebugEvent(ServiceId.RealtimeAgent, "provider.error.ignored", {
-          eventName,
-          message
-        })
-      )
       return []
     }
-
-    void Effect.runFork(
-      logErrorEvent(ServiceId.RealtimeAgent, "provider.error", {
-        eventName,
-        message,
-        payload: safeJson(payload)
-      })
-    )
 
     return [
       {
@@ -322,34 +310,13 @@ function mapTransportEvent(payload: unknown): Array<SessionEvent> {
   if (type === "error") {
     const message = describeProviderMessage(payload["error"])
     if (isBenignProviderError(payload["error"], message)) {
-      void Effect.runFork(
-        logDebugEvent(ServiceId.RealtimeAgent, "transport.event.error.ignored", {
-          message
-        })
-      )
       return events
     }
-
-    void Effect.runFork(
-      logErrorEvent(ServiceId.RealtimeAgent, "transport.event.error", {
-        message,
-        payload: safeJson(payload)
-      })
-    )
 
     events.push({
       type: "provider-error",
       message
     })
-  }
-
-  if (events.length > 0) {
-    void Effect.runFork(
-      logDebugEvent(ServiceId.RealtimeAgent, "session.transport.event", {
-        transportEventType: type,
-        mappedEvents: events.length
-      })
-    )
   }
 
   return events
@@ -431,10 +398,6 @@ function normalizeText(value: unknown): string | null {
   return null
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 function describeUnknown(cause: unknown): string {
   if (isRecord(cause)) {
     const message = cause["message"]
@@ -499,44 +462,4 @@ function describeProviderMessage(value: unknown): string {
   }
 
   return "Provider connection failed"
-}
-
-function safeJson(value: unknown): string {
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return "<unserializable>"
-  }
-}
-
-function isBenignProviderError(payload: unknown, message: string): boolean {
-  const normalized = message.trim().toLowerCase()
-  if (normalized.includes("cancellation failed: no active response found")) {
-    return true
-  }
-
-  return hasErrorCode(payload, "response_cancel_not_active")
-}
-
-function hasErrorCode(value: unknown, expectedCode: string): boolean {
-  if (!isRecord(value)) {
-    return false
-  }
-
-  const code = value["code"]
-  if (typeof code === "string" && code === expectedCode) {
-    return true
-  }
-
-  const nestedError = value["error"]
-  if (hasErrorCode(nestedError, expectedCode)) {
-    return true
-  }
-
-  const errors = value["errors"]
-  if (Array.isArray(errors)) {
-    return errors.some((item) => hasErrorCode(item, expectedCode))
-  }
-
-  return false
 }

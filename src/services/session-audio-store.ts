@@ -1,6 +1,6 @@
 import * as FileSystem from "@effect/platform/FileSystem"
 import { join, resolve, sep } from "node:path"
-import { Context, Effect, Layer, Ref } from "effect"
+import { Context, Data, Effect, Layer, Ref, Schedule } from "effect"
 import { AppConfigService } from "../config/app-config"
 import { describeErrorMessage } from "../protocol/errors"
 import {
@@ -171,7 +171,9 @@ function appendAudioChunk(
       Effect.map((sessions) => sessions.get(sessionId))
     )
     if (!state) {
-      return yield* Effect.fail(new SessionAudioStoreError("SessionRecordingNotInitializedError"))
+      return yield* Effect.fail(
+        new SessionAudioStoreError({ reason: "SessionRecordingNotInitializedError" })
+      )
     }
 
     const bytes = decodeBase64Audio(base64Audio)
@@ -184,7 +186,9 @@ function appendAudioChunk(
     }
 
     const target = direction === "inbound" ? state.inbound : state.outbound
-    yield* fileSystem.writeFile(target.filePath, bytes, { flag: "a" })
+    yield* fileSystem
+      .writeFile(target.filePath, bytes, { flag: "a" })
+      .pipe(Effect.retry(Schedule.compose(Schedule.spaced("50 millis"), Schedule.recurs(2))))
 
     yield* Ref.update(sessionsRef, (sessions) => {
       const current = sessions.get(sessionId)
@@ -303,7 +307,7 @@ function ensurePathOutsidePublic(
     normalizedDirectoryPath === publicDirectory ||
     normalizedDirectoryPath.startsWith(normalizedPublicPrefix)
   ) {
-    return Effect.fail(new SessionAudioStoreError("RecordingPathUnderPublicError"))
+    return Effect.fail(new SessionAudioStoreError({ reason: "RecordingPathUnderPublicError" }))
   }
 
   return Effect.void
@@ -342,8 +346,6 @@ function writeMetadata(
   return fileSystem.writeFileString(state.metadataPath, `${JSON.stringify(payload, null, 2)}\n`)
 }
 
-class SessionAudioStoreError {
-  readonly _tag = "SessionAudioStoreError"
-
-  constructor(readonly reason: string) {}
-}
+export class SessionAudioStoreError extends Data.TaggedError("SessionAudioStoreError")<{
+  readonly reason: string
+}> {}

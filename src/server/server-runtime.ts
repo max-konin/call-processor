@@ -1,6 +1,7 @@
-import { Effect, Fiber, Ref, Stream } from "effect"
+import { Deferred, Effect, Fiber, Ref, Stream } from "effect"
 import { LiveLayer } from "../layers/live"
 import { logDebugEvent, logErrorEvent, logInfoEvent, ServiceId } from "../observability/logging"
+import { isBenignProviderError } from "../protocol/benign-errors"
 import { describeErrorMessage, toProtocolErrorPayload } from "../protocol/errors"
 import {
   type ClientMessage,
@@ -44,6 +45,7 @@ export const makeServerRuntime = Effect.gen(function* () {
   const ttsProvider = yield* TtsProvider
   const interruptCoordinator = yield* InterruptCoordinator
   const runtimesRef = yield* Ref.make(new Map<string, SessionRuntimeState>())
+  const assistantTextBufferRef = yield* Ref.make(new Map<string, string>())
 
   const sendProtocolError = (clientId: string, error: unknown): Effect.Effect<void> =>
     Effect.gen(function* () {
@@ -95,6 +97,29 @@ export const makeServerRuntime = Effect.gen(function* () {
       yield* Fiber.interrupt(state.consumerFiber)
       yield* ttsProvider.disconnect(sessionId)
       yield* eventBus.removeSession(sessionId)
+      yield* Ref.update(assistantTextBufferRef, (buffers) => {
+        const next = new Map(buffers)
+        next.delete(sessionId)
+        return next
+      })
+    })
+  }
+
+  function appendAssistantDelta(sessionId: string, delta: string): Effect.Effect<void> {
+    return Ref.update(assistantTextBufferRef, (buffers) => {
+      const next = new Map(buffers)
+      const existing = next.get(sessionId) ?? ""
+      next.set(sessionId, `${existing}${delta}`)
+      return next
+    })
+  }
+
+  function consumeAssistantText(sessionId: string): Effect.Effect<string> {
+    return Ref.modify(assistantTextBufferRef, (buffers) => {
+      const next = new Map(buffers)
+      const text = (next.get(sessionId) ?? "").trim()
+      next.delete(sessionId)
+      return [text, next] as const
     })
   }
 
@@ -138,16 +163,26 @@ export const makeServerRuntime = Effect.gen(function* () {
       })
     })
 
-  const handleSessionEvent = (sessionId: string, event: SessionEvent): Effect.Effect<void> =>
+  const handleSessionEvent = (
+    sessionId: string,
+    event: SessionEvent
+  ): Effect.Effect<void, unknown> =>
     Effect.gen(function* () {
       switch (event.type) {
         case "text-delta":
+          yield* appendAssistantDelta(sessionId, event.delta)
           yield* ttsProvider.sendTextDelta(sessionId, event.delta)
           return
 
-        case "text-done":
+        case "text-done": {
+          const finalized = yield* consumeAssistantText(sessionId)
+          if (finalized.length > 0) {
+            yield* transport.send(sessionId, { type: "assistant-transcript", text: finalized })
+            yield* appendTranscript(sessionId, "assistant", finalized)
+          }
           yield* ttsProvider.flush(sessionId)
           return
+        }
 
         case "vad-speech-started":
           yield* interruptCoordinator.interrupt(sessionId)
@@ -171,6 +206,11 @@ export const makeServerRuntime = Effect.gen(function* () {
           return
 
         case "assistant-transcript-final":
+          yield* Ref.update(assistantTextBufferRef, (buffers) => {
+            const next = new Map(buffers)
+            next.delete(sessionId)
+            return next
+          })
           yield* transport.send(sessionId, { type: "assistant-transcript", text: event.text })
           yield* appendTranscript(sessionId, "assistant", event.text)
           return
@@ -189,7 +229,7 @@ export const makeServerRuntime = Effect.gen(function* () {
           return
 
         case "provider-error":
-          if (isBenignProviderError(event.message)) {
+          if (isBenignProviderError(undefined, event.message)) {
             yield* logDebugEvent(ServiceId.ServerRuntime, "provider.error.ignored", {
               sessionId,
               message: event.message
@@ -224,15 +264,21 @@ export const makeServerRuntime = Effect.gen(function* () {
 
       const realtimeSession = yield* sessionManager.getRealtimeSession(sessionId)
       yield* ttsProvider.connect(sessionId)
+      const consumerReady = yield* Deferred.make<void>()
 
       const consumerFiber = yield* eventBus.stream(sessionId).pipe(
         Effect.flatMap((sessionStream) =>
-          sessionStream.pipe(Stream.runForEach((event) => handleSessionEvent(sessionId, event)))
+          Deferred.succeed(consumerReady, void 0).pipe(
+            Effect.zipRight(
+              sessionStream.pipe(Stream.runForEach((event) => handleSessionEvent(sessionId, event)))
+            )
+          )
         ),
+        // These fibers intentionally outlive the caller and are explicitly interrupted in cleanupSessionRuntime.
         Effect.forkDaemon
       )
 
-      yield* Effect.yieldNow()
+      yield* Deferred.await(consumerReady)
 
       const ttsFiber = yield* ttsProvider.stream(sessionId).pipe(
         Effect.flatMap((ttsStream) =>
@@ -245,8 +291,6 @@ export const makeServerRuntime = Effect.gen(function* () {
         Stream.runForEach((event) => eventBus.publish(sessionId, event)),
         Effect.forkDaemon
       )
-
-      yield* Effect.yieldNow()
 
       yield* Ref.update(runtimesRef, (runtimes) => {
         const next = new Map(runtimes)
@@ -291,9 +335,14 @@ export const makeServerRuntime = Effect.gen(function* () {
           sessionId: resumeSessionId
         })
         yield* ensureSessionRuntime(resumeSessionId).pipe(
-          Effect.catchAll((error) => sendProtocolError(clientId, error)),
-          Effect.forkDaemon,
-          Effect.asVoid
+          Effect.matchEffect({
+            onFailure: (error) => sendProtocolError(clientId, error),
+            onSuccess: () =>
+              transport.sendToClient(clientId, {
+                type: "session-ready",
+                sessionId: resumeSessionId
+              })
+          })
         )
         return
       }
@@ -309,9 +358,14 @@ export const makeServerRuntime = Effect.gen(function* () {
         sessionId: session.sessionId
       })
       yield* ensureSessionRuntime(session.sessionId).pipe(
-        Effect.catchAll((error) => sendProtocolError(clientId, error)),
-        Effect.forkDaemon,
-        Effect.asVoid
+        Effect.matchEffect({
+          onFailure: (error) => sendProtocolError(clientId, error),
+          onSuccess: () =>
+            transport.sendToClient(clientId, {
+              type: "session-ready",
+              sessionId: session.sessionId
+            })
+        })
       )
     })
 
@@ -417,19 +471,6 @@ function parseIncomingPayload(raw: unknown): unknown {
   } catch {
     return raw
   }
-}
-
-function isBenignProviderError(message: string): boolean {
-  const normalized = message.trim().toLowerCase()
-  if (normalized.length === 0) {
-    return true
-  }
-
-  return (
-    normalized.includes("cancellation failed: no active response") ||
-    normalized === "error" ||
-    normalized.includes("response.cancel")
-  )
 }
 
 function describeErrorTag(error: unknown): string {

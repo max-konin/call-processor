@@ -1,6 +1,12 @@
 import { Effect, Schema } from "effect"
 import { ProtocolError } from "./errors"
 
+/**
+ * Internal bus events exchanged between server services.
+ *
+ * This type intentionally does not use Effect Schema because it is not a wire protocol boundary.
+ * Client/server wire messages are defined and validated via `ClientMessage` and `ServerMessage`.
+ */
 export type SessionEvent =
   | { readonly type: "text-delta"; readonly delta: string }
   | { readonly type: "text-done" }
@@ -68,6 +74,11 @@ export const SessionResumedMessage = Schema.Struct({
   sessionId: Schema.String
 })
 
+export const SessionReadyMessage = Schema.Struct({
+  type: Schema.Literal("session-ready"),
+  sessionId: Schema.String
+})
+
 export const SessionExpiredMessage = Schema.Struct({
   type: Schema.Literal("session-expired"),
   reason: Schema.String
@@ -88,6 +99,7 @@ export const ServerMessage = Schema.Union(
   AssistantAudioEndMessage,
   ErrorMessage,
   SessionResumedMessage,
+  SessionReadyMessage,
   SessionExpiredMessage
 )
 
@@ -103,6 +115,7 @@ export type AssistantAudioMessage = typeof AssistantAudioMessage.Type
 export type AssistantAudioEndMessage = typeof AssistantAudioEndMessage.Type
 export type ErrorMessage = typeof ErrorMessage.Type
 export type SessionResumedMessage = typeof SessionResumedMessage.Type
+export type SessionReadyMessage = typeof SessionReadyMessage.Type
 export type SessionExpiredMessage = typeof SessionExpiredMessage.Type
 
 export type ClientMessage = typeof ClientMessage.Type
