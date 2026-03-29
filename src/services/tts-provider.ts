@@ -1,16 +1,32 @@
-import { Chunk, Context, Data, Effect, Layer, Ref, Stream, SynchronizedRef } from "effect"
+import {
+  Chunk,
+  Context,
+  Data,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+  Scope,
+  Stream,
+  SynchronizedRef
+} from "effect"
 import { AppConfigService } from "../config/app-config"
 import { logErrorEvent, ServiceId } from "../observability/logging"
 import { isRecord } from "../protocol/helpers"
 import type { SessionEvent } from "../protocol/messages"
 
 export interface TtsProviderService {
-  readonly connect: (sessionId: string) => Effect.Effect<void, unknown>
+  readonly connect: (sessionId: string) => Effect.Effect<void, TtsProviderConnectError>
   readonly disconnect: (sessionId: string) => Effect.Effect<void>
-  readonly stream: (sessionId: string) => Effect.Effect<Stream.Stream<SessionEvent>, unknown>
-  readonly sendTextDelta: (sessionId: string, text: string) => Effect.Effect<void, unknown>
-  readonly flush: (sessionId: string) => Effect.Effect<void, unknown>
-  readonly interrupt: (sessionId: string) => Effect.Effect<void, unknown>
+  readonly stream: (
+    sessionId: string
+  ) => Effect.Effect<Stream.Stream<SessionEvent>, TtsProviderConnectError>
+  readonly sendTextDelta: (
+    sessionId: string,
+    text: string
+  ) => Effect.Effect<void, TtsProviderConnectError>
+  readonly flush: (sessionId: string) => Effect.Effect<void, TtsProviderConnectError>
+  readonly interrupt: (sessionId: string) => Effect.Effect<void, TtsProviderConnectError>
 }
 
 export class TtsProvider extends Context.Tag("TtsProvider")<TtsProvider, TtsProviderService>() {}
@@ -27,7 +43,7 @@ interface SessionSocketState {
   readonly contextIdRef: Ref.Ref<string | null>
 }
 
-class TtsProviderConnectError extends Data.TaggedError("TtsProviderConnectError")<{
+export class TtsProviderConnectError extends Data.TaggedError("TtsProviderConnectError")<{
   readonly message: string
 }> {}
 
@@ -35,7 +51,7 @@ const LOW_LATENCY_CHUNK_SCHEDULE = [50, 50, 50, 50] as const
 
 export function makeTtsProviderService(
   options: TtsProviderOptions
-): Effect.Effect<TtsProviderService> {
+): Effect.Effect<TtsProviderService, never, Scope.Scope> {
   const wsFactory =
     options.wsFactory ??
     ((url: string) =>
@@ -47,6 +63,17 @@ export function makeTtsProviderService(
 
   return Effect.gen(function* () {
     const sessionsRef = yield* SynchronizedRef.make(new Map<string, SessionSocketState>())
+
+    yield* Effect.addFinalizer(() =>
+      SynchronizedRef.get(sessionsRef).pipe(
+        Effect.tap((sessions) =>
+          Effect.forEach(sessions.values(), (state) => Effect.sync(() => state.socket.close()), {
+            discard: true
+          })
+        ),
+        Effect.tap(() => SynchronizedRef.set(sessionsRef, new Map()))
+      )
+    )
 
     function websocketUrl(): string {
       const url = new URL(
@@ -144,6 +171,7 @@ export function makeTtsProviderService(
 
             function onClose(event: CloseEvent): void {
               if (event.code === 1000) {
+                void emit(Effect.fail(Option.none()))
                 return
               }
 
@@ -179,7 +207,7 @@ export function makeTtsProviderService(
 
         const state = yield* ensureConnected(sessionId)
         const contextId = yield* ensureContextId(state.contextIdRef)
-        sendJson(state.socket, {
+        yield* sendJson(state.socket, {
           context_id: contextId,
           text,
           generation_config: {
@@ -196,7 +224,7 @@ export function makeTtsProviderService(
           return
         }
 
-        sendJson(state.socket, {
+        yield* sendJson(state.socket, {
           context_id: contextId,
           text: " ",
           flush: true
@@ -211,7 +239,7 @@ export function makeTtsProviderService(
           return
         }
 
-        sendJson(state.socket, {
+        yield* sendJson(state.socket, {
           context_id: contextId,
           close_context: true
         })
@@ -229,7 +257,7 @@ export function makeTtsProviderService(
   })
 }
 
-export const TtsProviderLive = Layer.effect(
+export const TtsProviderLive = Layer.scoped(
   TtsProvider,
   Effect.gen(function* () {
     const config = yield* AppConfigService
@@ -279,8 +307,17 @@ function connectSocket(
   })
 }
 
-function sendJson(socket: WebSocket, payload: unknown): void {
-  socket.send(JSON.stringify(payload))
+function sendJson(
+  socket: WebSocket,
+  payload: unknown
+): Effect.Effect<void, TtsProviderConnectError> {
+  return Effect.try({
+    try: () => socket.send(JSON.stringify(payload)),
+    catch: (error) =>
+      new TtsProviderConnectError({
+        message: `ElevenLabs websocket send failed: ${String(error)}`
+      })
+  })
 }
 
 function ensureContextId(contextIdRef: Ref.Ref<string | null>): Effect.Effect<string> {

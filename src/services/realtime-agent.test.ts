@@ -127,11 +127,13 @@ describe("RealtimeAgentService", () => {
     })
 
     const result = await Effect.runPromise(Effect.either(service.createSession("session-1")))
-    expect(Either.isLeft(result)).toBe(true)
-    if (Either.isLeft(result)) {
-      expect(result.left._tag).toBe("ConnectionError")
-      expect(result.left.sessionId).toBe("session-1")
-    }
+    Either.match(result, {
+      onLeft: (error) => {
+        expect(error._tag).toBe("ConnectionError")
+        expect(error.sessionId).toBe("session-1")
+      },
+      onRight: () => expect.unreachable("expected ConnectionError")
+    })
   })
 
   it("sends audio and interrupts through session methods", async () => {

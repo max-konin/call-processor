@@ -2,10 +2,10 @@ import { Context, Effect, Layer } from "effect"
 import { SessionManager } from "./session-manager"
 import { SessionEventBus } from "./session-event-bus"
 import { RealtimeAgent } from "./realtime-agent"
-import { TtsProvider } from "./tts-provider"
+import { TtsProvider, type TtsProviderConnectError } from "./tts-provider"
 
 export interface InterruptCoordinatorService {
-  readonly interrupt: (sessionId: string) => Effect.Effect<void, unknown>
+  readonly interrupt: (sessionId: string) => Effect.Effect<void, TtsProviderConnectError>
 }
 
 export class InterruptCoordinator extends Context.Tag("InterruptCoordinator")<

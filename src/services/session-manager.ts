@@ -1,14 +1,13 @@
 import type { RealtimeSession } from "@openai/agents-realtime"
 import { Context, Duration, Effect, Fiber, Layer, Ref } from "effect"
 import { logErrorEvent, logInfoEvent, ServiceId } from "../observability/logging"
-import {
-  describeErrorMessage,
-  SessionCreateError,
-  SessionExpiredError,
-  SessionNotFoundError
-} from "../protocol/errors"
+import { SessionCreateError, SessionExpiredError, SessionNotFoundError } from "../protocol/errors"
 import { RealtimeAgent } from "./realtime-agent"
-import { SessionAudioStore, type RecordingFinalizeReason } from "./session-audio-store"
+import {
+  SessionAudioStore,
+  type RecordingFinalizeReason,
+  type SessionAudioStoreServiceError
+} from "./session-audio-store"
 
 export type SessionStatus = "active" | "disconnected"
 
@@ -49,10 +48,10 @@ export interface SessionManagerOptions {
   readonly resumeWindow: Duration.DurationInput
 }
 
-export const makeSessionManagerLayer = (
+export function makeSessionManagerLayer(
   options: Partial<SessionManagerOptions> = {}
-): Layer.Layer<SessionManager, never, RealtimeAgent | SessionAudioStore> =>
-  Layer.effect(
+): Layer.Layer<SessionManager, never, RealtimeAgent | SessionAudioStore> {
+  return Layer.effect(
     SessionManager,
     Effect.gen(function* () {
       const realtimeAgent = yield* RealtimeAgent
@@ -83,14 +82,9 @@ export const makeSessionManagerLayer = (
             return next
           })
 
-          yield* sessionAudioStore.initializeSession(sessionId).pipe(
-            Effect.catchAll((error) =>
-              logErrorEvent(ServiceId.SessionManager, "recording.init.failed", {
-                sessionId,
-                errorMessage: describeErrorMessage(error) ?? "Unknown error"
-              })
-            )
-          )
+          yield* sessionAudioStore
+            .initializeSession(sessionId)
+            .pipe(Effect.catchAll(logAudioStoreFailure("recording.init.failed", sessionId)))
 
           yield* logSessionEvent("session.created", sessionId, { clientId })
 
@@ -98,26 +92,24 @@ export const makeSessionManagerLayer = (
         })
 
       const get: SessionManagerService["get"] = (sessionId) =>
-        Effect.gen(function* () {
-          const sessions = yield* Ref.get(sessionsRef)
-          const entry = sessions.get(sessionId)
-          if (!entry) {
-            return yield* Effect.fail(new SessionNotFoundError({ sessionId }))
-          }
-
-          return toInfo(entry)
-        })
+        Ref.get(sessionsRef).pipe(
+          Effect.flatMap((sessions) => {
+            const entry = sessions.get(sessionId)
+            return entry
+              ? Effect.succeed(toInfo(entry))
+              : Effect.fail(new SessionNotFoundError({ sessionId }))
+          })
+        )
 
       const getRealtimeSession: SessionManagerService["getRealtimeSession"] = (sessionId) =>
-        Effect.gen(function* () {
-          const sessions = yield* Ref.get(sessionsRef)
-          const entry = sessions.get(sessionId)
-          if (!entry) {
-            return yield* Effect.fail(new SessionNotFoundError({ sessionId }))
-          }
-
-          return entry.realtimeSession
-        })
+        Ref.get(sessionsRef).pipe(
+          Effect.flatMap((sessions) => {
+            const entry = sessions.get(sessionId)
+            return entry
+              ? Effect.succeed(entry.realtimeSession)
+              : Effect.fail(new SessionNotFoundError({ sessionId }))
+          })
+        )
 
       const bindClient: SessionManagerService["bindClient"] = (sessionId, clientId) =>
         Effect.gen(function* () {
@@ -163,15 +155,13 @@ export const makeSessionManagerLayer = (
             yield* Fiber.interrupt(entry.cleanupFiber)
           }
 
-          yield* sessionAudioStore.finalizeSession(sessionId, reason).pipe(
-            Effect.catchAll((error) =>
-              logErrorEvent(ServiceId.SessionManager, "recording.finalize.failed", {
-                sessionId,
-                reason,
-                errorMessage: describeErrorMessage(error) ?? "Unknown error"
-              })
+          yield* sessionAudioStore
+            .finalizeSession(sessionId, reason)
+            .pipe(
+              Effect.catchAll(
+                logAudioStoreFailure("recording.finalize.failed", sessionId, { reason })
+              )
             )
-          )
 
           yield* realtimeAgent.destroySession(entry.realtimeSession)
           yield* logSessionEvent("session.destroyed", sessionId)
@@ -195,11 +185,9 @@ export const makeSessionManagerLayer = (
           }
 
           yield* sessionAudioStore.finalizeSession(sessionId, "disconnect-timeout").pipe(
-            Effect.catchAll((error) =>
-              logErrorEvent(ServiceId.SessionManager, "recording.finalize.failed", {
-                sessionId,
-                reason: "disconnect-timeout",
-                errorMessage: describeErrorMessage(error) ?? "Unknown error"
+            Effect.catchAll(
+              logAudioStoreFailure("recording.finalize.failed", sessionId, {
+                reason: "disconnect-timeout"
               })
             )
           )
@@ -232,7 +220,7 @@ export const makeSessionManagerLayer = (
             return
           }
 
-          const cleanupFiber = yield* Effect.fork(
+          const cleanupFiber = yield* Effect.forkDaemon(
             Effect.sleep(resumeWindow).pipe(Effect.zipRight(cleanupExpired(sessionId)))
           )
 
@@ -292,6 +280,7 @@ export const makeSessionManagerLayer = (
       }
     })
   )
+}
 
 export const SessionManagerLive = makeSessionManagerLayer()
 
@@ -310,4 +299,27 @@ function logSessionEvent(
   extra: Readonly<Record<string, unknown>> = {}
 ): Effect.Effect<void> {
   return logInfoEvent(ServiceId.SessionManager, event, { sessionId, ...extra })
+}
+
+function describeAudioStoreError(error: SessionAudioStoreServiceError): string {
+  switch (error._tag) {
+    case "SessionAudioStoreError":
+      return error.reason
+    case "SystemError":
+    case "BadArgument":
+      return error.message
+  }
+}
+
+function logAudioStoreFailure(
+  event: string,
+  sessionId: string,
+  extra: Readonly<Record<string, unknown>> = {}
+) {
+  return (error: SessionAudioStoreServiceError): Effect.Effect<void> =>
+    logErrorEvent(ServiceId.SessionManager, event, {
+      sessionId,
+      errorMessage: describeAudioStoreError(error),
+      ...extra
+    })
 }

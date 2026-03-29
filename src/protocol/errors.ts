@@ -45,47 +45,50 @@ const unknownErrorPayload: ProtocolErrorPayload = {
   message: "Unexpected server error"
 }
 
-export const toProtocolErrorPayload = (error: unknown): ProtocolErrorPayload => {
-  if (error instanceof ProtocolError) {
-    return {
-      code: "INVALID_MESSAGE",
-      message: error.message
-    }
+export function toProtocolErrorPayload(error: unknown): ProtocolErrorPayload {
+  if (typeof error !== "object" || error === null || !("_tag" in error)) {
+    return unknownErrorPayload
   }
 
-  if (error instanceof SessionNotFoundError) {
-    return {
-      code: "SESSION_NOT_FOUND",
-      message: `Session not found: ${error.sessionId}`
-    }
-  }
+  switch ((error as { _tag: string })._tag) {
+    case "ProtocolError":
+      return {
+        code: "INVALID_MESSAGE",
+        message: (error as ProtocolError).message
+      }
 
-  if (error instanceof SessionExpiredError) {
-    return {
-      code: "SESSION_EXPIRED",
-      message: `Session expired: ${error.sessionId}`
-    }
-  }
+    case "SessionNotFoundError":
+      return {
+        code: "SESSION_NOT_FOUND",
+        message: `Session not found: ${(error as SessionNotFoundError).sessionId}`
+      }
 
-  if (error instanceof SessionCreateError) {
-    const causeMessage = describeErrorMessage(error.cause)
-    return {
-      code: "SESSION_CREATE_FAILED",
-      message:
-        shouldExposeErrorDetails() && causeMessage
-          ? `Unable to create realtime session: ${causeMessage}`
-          : "Unable to create realtime session"
-    }
-  }
+    case "SessionExpiredError":
+      return {
+        code: "SESSION_EXPIRED",
+        message: `Session expired: ${(error as SessionExpiredError).sessionId}`
+      }
 
-  if (error instanceof ConnectionError) {
-    return {
-      code: "PROVIDER_CONNECTION_ERROR",
-      message: `Realtime provider connection failed for session ${error.sessionId}`
+    case "SessionCreateError": {
+      const causeMessage = describeErrorMessage((error as SessionCreateError).cause)
+      return {
+        code: "SESSION_CREATE_FAILED",
+        message:
+          shouldExposeErrorDetails() && causeMessage
+            ? `Unable to create realtime session: ${causeMessage}`
+            : "Unable to create realtime session"
+      }
     }
-  }
 
-  return unknownErrorPayload
+    case "ConnectionError":
+      return {
+        code: "PROVIDER_CONNECTION_ERROR",
+        message: `Realtime provider connection failed for session ${(error as ConnectionError).sessionId}`
+      }
+
+    default:
+      return unknownErrorPayload
+  }
 }
 
 function shouldExposeErrorDetails(): boolean {

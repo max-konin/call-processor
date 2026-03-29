@@ -54,24 +54,17 @@ export const TranscriptStoreLive = Layer.effect(
       })
 
     const list: TranscriptStoreService["list"] = (sessionId) =>
-      Effect.gen(function* () {
-        const transcripts = yield* Ref.get(transcriptsRef)
-        return transcripts.get(sessionId) ?? []
-      })
+      Ref.get(transcriptsRef).pipe(Effect.map((transcripts) => transcripts.get(sessionId) ?? []))
 
     const clear: TranscriptStoreService["clear"] = (sessionId) =>
-      Effect.gen(function* () {
-        yield* Ref.update(transcriptsRef, (transcripts) => {
-          if (!transcripts.has(sessionId)) {
-            return transcripts
-          }
-          const next = new Map(transcripts)
-          next.delete(sessionId)
-          return next
-        })
-
-        yield* logEvent("transcript.cleared", sessionId)
-      })
+      Ref.update(transcriptsRef, (transcripts) => {
+        if (!transcripts.has(sessionId)) {
+          return transcripts
+        }
+        const next = new Map(transcripts)
+        next.delete(sessionId)
+        return next
+      }).pipe(Effect.zipRight(logEvent("transcript.cleared", sessionId)))
 
     return {
       append,

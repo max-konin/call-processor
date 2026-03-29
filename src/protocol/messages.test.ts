@@ -226,19 +226,23 @@ describe("protocol messages", () => {
         Effect.either(validateClientMessage({ type: "audio-chunk" }))
       )
 
-      expect(Either.isLeft(result)).toBe(true)
-      if (Either.isLeft(result)) {
-        expect(result.left._tag).toBe("ProtocolError")
-      }
+      Either.match(result, {
+        onLeft: (error) => {
+          expect(error._tag).toBe("ProtocolError")
+        },
+        onRight: () => expect.unreachable("expected ProtocolError")
+      })
     })
 
     it("returns ProtocolError for non-JSON string input", async () => {
       const result = await Effect.runPromise(Effect.either(validateClientMessage("{bad json")))
 
-      expect(Either.isLeft(result)).toBe(true)
-      if (Either.isLeft(result)) {
-        expect(result.left._tag).toBe("ProtocolError")
-      }
+      Either.match(result, {
+        onLeft: (error) => {
+          expect(error._tag).toBe("ProtocolError")
+        },
+        onRight: () => expect.unreachable("expected ProtocolError")
+      })
     })
 
     it("returns ProtocolError for unknown message type", async () => {
@@ -246,10 +250,12 @@ describe("protocol messages", () => {
         Effect.either(validateClientMessage({ type: "unknown" }))
       )
 
-      expect(Either.isLeft(result)).toBe(true)
-      if (Either.isLeft(result)) {
-        expect(result.left._tag).toBe("ProtocolError")
-      }
+      Either.match(result, {
+        onLeft: (error) => {
+          expect(error._tag).toBe("ProtocolError")
+        },
+        onRight: () => expect.unreachable("expected ProtocolError")
+      })
     })
   })
 })

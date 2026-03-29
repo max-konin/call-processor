@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Stream } from "effect"
+import { Effect, Either, Fiber, Stream } from "effect"
 import { makeTtsProviderService } from "./tts-provider"
 
 class FakeSocket extends EventTarget {
@@ -54,33 +54,35 @@ describe("TtsProvider", () => {
     const socket = new FakeSocket()
 
     const events = await Effect.runPromise(
-      Effect.gen(function* () {
-        const service = yield* makeTtsProviderService({
-          apiKey: "api-key",
-          voiceId: "voice-id",
-          modelId: "model-id",
-          wsFactory: () => socket as unknown as WebSocket
-        })
+      Effect.scoped(
+        Effect.gen(function* () {
+          const service = yield* makeTtsProviderService({
+            apiKey: "api-key",
+            voiceId: "voice-id",
+            modelId: "model-id",
+            wsFactory: () => socket as unknown as WebSocket
+          })
 
-        const audioStream = yield* service.stream("session-1")
-        const fiber = yield* audioStream.pipe(Stream.take(2), Stream.runCollect, Effect.fork)
+          const audioStream = yield* service.stream("session-1")
+          const fiber = yield* audioStream.pipe(Stream.take(2), Stream.runCollect, Effect.fork)
 
-        yield* Effect.forEach([0, 1, 2], () =>
-          Effect.sync(() => {
-            void 0
-          }).pipe(
-            Effect.zipRight(Effect.yieldNow()),
-            Effect.zipRight(
-              Effect.sync(() => {
-                socket.emitJson({ audio: "base64-audio" })
-                socket.emitJson({ isFinal: true })
-              })
+          yield* Effect.forEach([0, 1, 2], () =>
+            Effect.sync(() => {
+              void 0
+            }).pipe(
+              Effect.zipRight(Effect.yieldNow()),
+              Effect.zipRight(
+                Effect.sync(() => {
+                  socket.emitJson({ audio: "base64-audio" })
+                  socket.emitJson({ isFinal: true })
+                })
+              )
             )
           )
-        )
 
-        return yield* Fiber.join(fiber)
-      })
+          return yield* Fiber.join(fiber)
+        })
+      )
     )
 
     expect(Array.from(events)).toEqual([
@@ -93,17 +95,19 @@ describe("TtsProvider", () => {
     const socket = new FakeSocket()
 
     await Effect.runPromise(
-      Effect.gen(function* () {
-        const service = yield* makeTtsProviderService({
-          apiKey: "api-key",
-          voiceId: "voice-id",
-          modelId: "model-id",
-          wsFactory: () => socket as unknown as WebSocket
-        })
+      Effect.scoped(
+        Effect.gen(function* () {
+          const service = yield* makeTtsProviderService({
+            apiKey: "api-key",
+            voiceId: "voice-id",
+            modelId: "model-id",
+            wsFactory: () => socket as unknown as WebSocket
+          })
 
-        yield* service.sendTextDelta("session-1", "hello")
-        yield* service.interrupt("session-1")
-      })
+          yield* service.sendTextDelta("session-1", "hello")
+          yield* service.interrupt("session-1")
+        })
+      )
     )
 
     const sentPayloads = socket.sent.map((item) => JSON.parse(item) as Record<string, unknown>)
@@ -112,15 +116,17 @@ describe("TtsProvider", () => {
 
   it("fails connect when websocket emits error", async () => {
     const service = await Effect.runPromise(
-      makeTtsProviderService({
-        apiKey: "api-key",
-        voiceId: "voice-id",
-        modelId: "model-id",
-        wsFactory: () => new FailingSocket() as unknown as WebSocket
-      })
+      Effect.scoped(
+        makeTtsProviderService({
+          apiKey: "api-key",
+          voiceId: "voice-id",
+          modelId: "model-id",
+          wsFactory: () => new FailingSocket() as unknown as WebSocket
+        })
+      )
     )
 
     const result = await Effect.runPromise(Effect.either(service.connect("session-1")))
-    expect(result._tag).toBe("Left")
+    expect(Either.isLeft(result)).toBe(true)
   })
 })

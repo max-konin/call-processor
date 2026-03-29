@@ -123,11 +123,13 @@ describe("SessionManager", () => {
 
     const result = await Effect.runPromise(Effect.either(program))
 
-    expect(Either.isLeft(result)).toBe(true)
-    if (Either.isLeft(result)) {
-      expect(result.left._tag).toBe("SessionNotFoundError")
-      expect(result.left.sessionId).toBe("unknown")
-    }
+    Either.match(result, {
+      onLeft: (error) => {
+        expect(error._tag).toBe("SessionNotFoundError")
+        expect(error.sessionId).toBe("unknown")
+      },
+      onRight: () => expect.unreachable("expected SessionNotFoundError")
+    })
   })
 
   it("concurrent create calls produce independent sessions", async () => {
@@ -203,10 +205,12 @@ describe("SessionManager", () => {
 
     const result = await Effect.runPromise(program)
 
-    expect(Either.isLeft(result)).toBe(true)
-    if (Either.isLeft(result)) {
-      expect(result.left._tag).toBe("SessionExpiredError")
-    }
+    Either.match(result, {
+      onLeft: (error) => {
+        expect(error._tag).toBe("SessionExpiredError")
+      },
+      onRight: () => expect.unreachable("expected SessionExpiredError")
+    })
   })
 
   it("cleanup removes session and closes RealtimeSession after timeout", async () => {
@@ -224,10 +228,12 @@ describe("SessionManager", () => {
 
     const { getResult } = await Effect.runPromise(program)
 
-    expect(Either.isLeft(getResult)).toBe(true)
-    if (Either.isLeft(getResult)) {
-      expect(getResult.left._tag).toBe("SessionNotFoundError")
-    }
+    Either.match(getResult, {
+      onLeft: (error) => {
+        expect(error._tag).toBe("SessionNotFoundError")
+      },
+      onRight: () => expect.unreachable("expected SessionNotFoundError")
+    })
     expect(mock.getCloseCalls()).toBe(1)
     expect(audioMock.finalized).toHaveLength(1)
     expect(audioMock.finalized[0]?.reason).toBe("disconnect-timeout")
@@ -244,11 +250,13 @@ describe("SessionManager", () => {
 
     const result = await Effect.runPromise(program)
 
-    expect(Either.isLeft(result)).toBe(true)
-    if (Either.isLeft(result)) {
-      expect(result.left._tag).toBe("SessionExpiredError")
-      expect(result.left.sessionId).toBe("unknown")
-    }
+    Either.match(result, {
+      onLeft: (error) => {
+        expect(error._tag).toBe("SessionExpiredError")
+        expect(error.sessionId).toBe("unknown")
+      },
+      onRight: () => expect.unreachable("expected SessionExpiredError")
+    })
   })
 
   it("two concurrent resume calls allow only one success", async () => {
@@ -291,10 +299,12 @@ describe("SessionManager", () => {
     const getResult = await Effect.runPromise(program)
 
     expect(mock.getCloseCalls()).toBe(1)
-    expect(Either.isLeft(getResult)).toBe(true)
-    if (Either.isLeft(getResult)) {
-      expect(getResult.left._tag).toBe("SessionNotFoundError")
-    }
+    Either.match(getResult, {
+      onLeft: (error) => {
+        expect(error._tag).toBe("SessionNotFoundError")
+      },
+      onRight: () => expect.unreachable("expected SessionNotFoundError")
+    })
     expect(audioMock.finalized[0]?.reason).toBe("session-end")
   })
 
@@ -331,10 +341,12 @@ describe("SessionManager", () => {
     const getResult = await Effect.runPromise(program)
 
     expect(mock.getCloseCalls()).toBe(1)
-    expect(Either.isLeft(getResult)).toBe(true)
-    if (Either.isLeft(getResult)) {
-      expect(getResult.left._tag).toBe("SessionNotFoundError")
-    }
+    Either.match(getResult, {
+      onLeft: (error) => {
+        expect(error._tag).toBe("SessionNotFoundError")
+      },
+      onRight: () => expect.unreachable("expected SessionNotFoundError")
+    })
   })
 
   it("bindClient reassigns a session to a new client id", async () => {

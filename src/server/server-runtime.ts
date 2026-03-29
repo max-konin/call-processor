@@ -47,8 +47,8 @@ export const makeServerRuntime = Effect.gen(function* () {
   const runtimesRef = yield* Ref.make(new Map<string, SessionRuntimeState>())
   const assistantTextBufferRef = yield* Ref.make(new Map<string, string>())
 
-  const sendProtocolError = (clientId: string, error: unknown): Effect.Effect<void> =>
-    Effect.gen(function* () {
+  function sendProtocolError(clientId: string, error: unknown): Effect.Effect<void> {
+    return Effect.gen(function* () {
       const payload = toProtocolErrorPayload(error)
 
       yield* logErrorEvent(ServiceId.ServerRuntime, "client.error.sent", {
@@ -65,6 +65,7 @@ export const makeServerRuntime = Effect.gen(function* () {
         message: payload.message
       })
     })
+  }
 
   function appendTranscript(sessionId: string, speaker: "assistant" | "user", text: string) {
     return transcriptStore.append({
@@ -114,6 +115,27 @@ export const makeServerRuntime = Effect.gen(function* () {
     })
   }
 
+  function appendAudioSafe(
+    sessionId: string,
+    direction: "inbound" | "outbound",
+    data: string
+  ): Effect.Effect<void> {
+    const append =
+      direction === "inbound"
+        ? sessionAudioStore.appendInboundAudio(sessionId, data)
+        : sessionAudioStore.appendOutboundAudio(sessionId, data)
+
+    return append.pipe(
+      Effect.catchAll((error) =>
+        logErrorEvent(ServiceId.ServerRuntime, "recording.append.failed", {
+          sessionId,
+          direction,
+          errorMessage: describeErrorMessage(error) ?? "Unknown error"
+        })
+      )
+    )
+  }
+
   function consumeAssistantText(sessionId: string): Effect.Effect<string> {
     return Ref.modify(assistantTextBufferRef, (buffers) => {
       const next = new Map(buffers)
@@ -123,11 +145,11 @@ export const makeServerRuntime = Effect.gen(function* () {
     })
   }
 
-  const withBoundSession = (
+  function withBoundSession(
     clientId: string,
     effectForSession: (sessionId: string) => Effect.Effect<void, unknown>
-  ): Effect.Effect<void> =>
-    Effect.gen(function* () {
+  ): Effect.Effect<void> {
+    return Effect.gen(function* () {
       const sessionId = yield* transport.getSessionForClient(clientId)
       if (!sessionId) {
         yield* transport.sendToClient(clientId, {
@@ -145,9 +167,10 @@ export const makeServerRuntime = Effect.gen(function* () {
         })
       )
     })
+  }
 
-  const handleProviderFailure = (sessionId: string, message: string): Effect.Effect<void> =>
-    Effect.gen(function* () {
+  function handleProviderFailure(sessionId: string, message: string): Effect.Effect<void> {
+    return Effect.gen(function* () {
       yield* transport.send(sessionId, {
         type: "error",
         code: "PROVIDER_CONNECTION_ERROR",
@@ -162,12 +185,13 @@ export const makeServerRuntime = Effect.gen(function* () {
         message
       })
     })
+  }
 
-  const handleSessionEvent = (
+  function handleSessionEvent(
     sessionId: string,
     event: SessionEvent
-  ): Effect.Effect<void, unknown> =>
-    Effect.gen(function* () {
+  ): Effect.Effect<void, unknown> {
+    return Effect.gen(function* () {
       switch (event.type) {
         case "text-delta":
           yield* appendAssistantDelta(sessionId, event.delta)
@@ -189,15 +213,7 @@ export const makeServerRuntime = Effect.gen(function* () {
           return
 
         case "assistant-audio":
-          yield* sessionAudioStore.appendOutboundAudio(sessionId, event.data).pipe(
-            Effect.catchAll((error) =>
-              logErrorEvent(ServiceId.ServerRuntime, "recording.append.failed", {
-                sessionId,
-                direction: "outbound",
-                errorMessage: describeErrorMessage(error) ?? "Unknown error"
-              })
-            )
-          )
+          yield* appendAudioSafe(sessionId, "outbound", event.data)
           yield* transport.send(sessionId, { type: "assistant-audio", data: event.data })
           return
 
@@ -252,6 +268,7 @@ export const makeServerRuntime = Effect.gen(function* () {
           return
       }
     })
+  }
 
   function ensureSessionRuntime(sessionId: string): Effect.Effect<void, unknown> {
     return Effect.gen(function* () {
@@ -304,43 +321,46 @@ export const makeServerRuntime = Effect.gen(function* () {
     })
   }
 
-  const handleSessionStart = (
+  function ensureSessionRuntimeOrReportError(
+    sessionId: string,
+    clientId: string
+  ): Effect.Effect<void> {
+    return ensureSessionRuntime(sessionId).pipe(
+      Effect.matchEffect({
+        onFailure: (error) => sendProtocolError(clientId, error),
+        onSuccess: () =>
+          transport.sendToClient(clientId, {
+            type: "session-ready",
+            sessionId
+          })
+      })
+    )
+  }
+
+  function handleSessionStart(
     clientId: string,
     message: Extract<ClientMessage, { type: "session-start" }>
-  ) =>
-    Effect.gen(function* () {
+  ): Effect.Effect<void, unknown> {
+    return Effect.gen(function* () {
       const resumeSessionId = message.sessionId
       if (typeof resumeSessionId === "string") {
-        const resumed = yield* sessionManager.resume(resumeSessionId).pipe(
+        yield* sessionManager.resume(resumeSessionId).pipe(
           Effect.matchEffect({
             onFailure: () =>
-              transport
-                .sendToClient(clientId, { type: "session-expired", reason: "timeout" })
-                .pipe(Effect.as<boolean | null>(null)),
-            onSuccess: () => Effect.succeed<boolean | null>(true)
-          })
-        )
-        if (resumed === null) {
-          return
-        }
-
-        yield* sessionManager.bindClient(resumeSessionId, clientId)
-        yield* transport.bindSession(clientId, resumeSessionId)
-        yield* transport.sendToClient(clientId, {
-          type: "session-resumed",
-          sessionId: resumeSessionId
-        })
-        yield* logInfoEvent(ServiceId.ServerRuntime, "session.resumed.sent", {
-          clientId,
-          sessionId: resumeSessionId
-        })
-        yield* ensureSessionRuntime(resumeSessionId).pipe(
-          Effect.matchEffect({
-            onFailure: (error) => sendProtocolError(clientId, error),
+              transport.sendToClient(clientId, { type: "session-expired", reason: "timeout" }),
             onSuccess: () =>
-              transport.sendToClient(clientId, {
-                type: "session-ready",
-                sessionId: resumeSessionId
+              Effect.gen(function* () {
+                yield* sessionManager.bindClient(resumeSessionId, clientId)
+                yield* transport.bindSession(clientId, resumeSessionId)
+                yield* transport.sendToClient(clientId, {
+                  type: "session-resumed",
+                  sessionId: resumeSessionId
+                })
+                yield* logInfoEvent(ServiceId.ServerRuntime, "session.resumed.sent", {
+                  clientId,
+                  sessionId: resumeSessionId
+                })
+                yield* ensureSessionRuntimeOrReportError(resumeSessionId, clientId)
               })
           })
         )
@@ -357,17 +377,9 @@ export const makeServerRuntime = Effect.gen(function* () {
         clientId,
         sessionId: session.sessionId
       })
-      yield* ensureSessionRuntime(session.sessionId).pipe(
-        Effect.matchEffect({
-          onFailure: (error) => sendProtocolError(clientId, error),
-          onSuccess: () =>
-            transport.sendToClient(clientId, {
-              type: "session-ready",
-              sessionId: session.sessionId
-            })
-        })
-      )
+      yield* ensureSessionRuntimeOrReportError(session.sessionId, clientId)
     })
+  }
 
   function processClientMessage(
     clientId: string,
@@ -384,15 +396,7 @@ export const makeServerRuntime = Effect.gen(function* () {
         case "audio-chunk":
           yield* withBoundSession(clientId, (sessionId) =>
             Effect.gen(function* () {
-              yield* sessionAudioStore.appendInboundAudio(sessionId, message.data).pipe(
-                Effect.catchAll((error) =>
-                  logErrorEvent(ServiceId.ServerRuntime, "recording.append.failed", {
-                    sessionId,
-                    direction: "inbound",
-                    errorMessage: describeErrorMessage(error) ?? "Unknown error"
-                  })
-                )
-              )
+              yield* appendAudioSafe(sessionId, "inbound", message.data)
               const session = yield* sessionManager.getRealtimeSession(sessionId)
               yield* realtimeAgent.sendAudioChunk(session, message.data)
             })
@@ -426,19 +430,14 @@ export const makeServerRuntime = Effect.gen(function* () {
   const onClientMessage: ServerRuntime["onClientMessage"] = (clientId, raw) =>
     Effect.gen(function* () {
       const payload = parseIncomingPayload(raw)
-      const validated = yield* validateClientMessage(payload).pipe(
+      yield* validateClientMessage(payload).pipe(
         Effect.matchEffect({
-          onFailure: (error) =>
-            sendProtocolError(clientId, error).pipe(Effect.as<ClientMessage | null>(null)),
-          onSuccess: (message) => Effect.succeed<ClientMessage | null>(message)
+          onFailure: (error) => sendProtocolError(clientId, error),
+          onSuccess: (message) =>
+            processClientMessage(clientId, message).pipe(
+              Effect.catchAll((error) => sendProtocolError(clientId, error))
+            )
         })
-      )
-      if (validated === null) {
-        return
-      }
-
-      yield* processClientMessage(clientId, validated).pipe(
-        Effect.catchAll((error) => sendProtocolError(clientId, error))
       )
     })
 

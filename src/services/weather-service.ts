@@ -122,20 +122,20 @@ function geocode(
     const response = yield* client
       .get(url)
       .pipe(
-        Effect.catchAll((cause) =>
-          Effect.fail(new WeatherApiError({ message: `Geocoding request failed`, cause }))
+        Effect.mapError(
+          (cause) => new WeatherApiError({ message: `Geocoding request failed`, cause })
         )
       )
 
     const body = yield* response.json.pipe(
-      Effect.catchAll((cause) =>
-        Effect.fail(new WeatherApiError({ message: `Failed to parse geocoding response`, cause }))
+      Effect.mapError(
+        (cause) => new WeatherApiError({ message: `Failed to parse geocoding response`, cause })
       )
     )
 
     const data = yield* Schema.decodeUnknown(GeocodingResponseSchema)(body).pipe(
-      Effect.catchAll((cause) =>
-        Effect.fail(new WeatherApiError({ message: `Invalid geocoding response structure`, cause }))
+      Effect.mapError(
+        (cause) => new WeatherApiError({ message: `Invalid geocoding response structure`, cause })
       )
     )
 
@@ -173,20 +173,20 @@ function fetchForecast(
     const response = yield* client
       .get(url)
       .pipe(
-        Effect.catchAll((cause) =>
-          Effect.fail(new WeatherApiError({ message: `Forecast request failed`, cause }))
+        Effect.mapError(
+          (cause) => new WeatherApiError({ message: `Forecast request failed`, cause })
         )
       )
 
     const body = yield* response.json.pipe(
-      Effect.catchAll((cause) =>
-        Effect.fail(new WeatherApiError({ message: `Failed to parse forecast response`, cause }))
+      Effect.mapError(
+        (cause) => new WeatherApiError({ message: `Failed to parse forecast response`, cause })
       )
     )
 
     return yield* Schema.decodeUnknown(ForecastResponseSchema)(body).pipe(
-      Effect.catchAll((cause) =>
-        Effect.fail(new WeatherApiError({ message: `Invalid forecast response structure`, cause }))
+      Effect.mapError(
+        (cause) => new WeatherApiError({ message: `Invalid forecast response structure`, cause })
       )
     )
   })

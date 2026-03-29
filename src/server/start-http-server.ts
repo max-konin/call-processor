@@ -72,7 +72,14 @@ export const startHttpServer = Effect.scoped(
               )
 
               clientQueues.set(ws.data.clientId, { queue, fiber })
-            })
+            }).pipe(
+              Effect.catchAll((error) =>
+                logErrorEvent(ServiceId.ServerRuntime, "websocket.open.failed", {
+                  clientId: ws.data.clientId,
+                  errorMessage: String(error)
+                })
+              )
+            )
           )
         },
         message(ws: ServerWebSocket<{ clientId: string }>, message: string | Buffer) {
@@ -85,14 +92,20 @@ export const startHttpServer = Effect.scoped(
         },
         close(ws: ServerWebSocket<{ clientId: string }>) {
           const state = clientQueues.get(ws.data.clientId)
-          if (state) {
-            clientQueues.delete(ws.data.clientId)
-            if (state.fiber) {
-              Runtime.runFork(effectRuntime, Fiber.interrupt(state.fiber))
-            }
-          }
+          clientQueues.delete(ws.data.clientId)
 
-          Runtime.runFork(effectRuntime, runtime.onClientDisconnected(ws.data.clientId))
+          Runtime.runFork(
+            effectRuntime,
+            Effect.gen(function* () {
+              if (state) {
+                if (state.fiber) {
+                  yield* Fiber.interrupt(state.fiber)
+                }
+                yield* Queue.shutdown(state.queue)
+              }
+              yield* runtime.onClientDisconnected(ws.data.clientId)
+            })
+          )
         }
       }
     })
@@ -101,11 +114,12 @@ export const startHttpServer = Effect.scoped(
 
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
-        for (const [, state] of clientQueues) {
+        for (const [clientId, state] of clientQueues) {
           if (state.fiber) {
             yield* Fiber.interrupt(state.fiber)
           }
           yield* Queue.shutdown(state.queue)
+          yield* runtime.onClientDisconnected(clientId)
         }
         clientQueues.clear()
         yield* Effect.sync(() => {

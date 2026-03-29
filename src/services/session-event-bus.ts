@@ -12,10 +12,22 @@ export class SessionEventBus extends Context.Tag("SessionEventBus")<
   SessionEventBusService
 >() {}
 
-export const SessionEventBusLive = Layer.effect(
+export const SessionEventBusLive = Layer.scoped(
   SessionEventBus,
   Effect.gen(function* () {
     const busesRef = yield* SynchronizedRef.make(new Map<string, PubSub.PubSub<SessionEvent>>())
+
+    yield* Effect.addFinalizer(() =>
+      SynchronizedRef.getAndSet(busesRef, new Map()).pipe(
+        Effect.flatMap((buses) =>
+          Effect.forEach(
+            buses.values(),
+            (bus: PubSub.PubSub<SessionEvent>) => PubSub.shutdown(bus),
+            { discard: true }
+          )
+        )
+      )
+    )
 
     function ensureBus(sessionId: string): Effect.Effect<PubSub.PubSub<SessionEvent>> {
       return SynchronizedRef.modifyEffect(busesRef, (buses) => {

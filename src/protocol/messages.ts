@@ -121,12 +121,11 @@ export type SessionExpiredMessage = typeof SessionExpiredMessage.Type
 export type ClientMessage = typeof ClientMessage.Type
 export type ServerMessage = typeof ServerMessage.Type
 
-export const validateClientMessage = (
-  input: unknown
-): Effect.Effect<ClientMessage, ProtocolError> =>
-  Schema.decodeUnknown(ClientMessage)(input).pipe(
+export function validateClientMessage(input: unknown): Effect.Effect<ClientMessage, ProtocolError> {
+  return Schema.decodeUnknown(ClientMessage)(input).pipe(
     Effect.mapError(
       (error) =>
         new ProtocolError({ message: `Invalid client message: ${String(error)}`, raw: input })
     )
   )
+}

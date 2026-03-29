@@ -1,3 +1,4 @@
+import type { PlatformError } from "@effect/platform/Error"
 import * as FileSystem from "@effect/platform/FileSystem"
 import { join, resolve, sep } from "node:path"
 import { Context, Data, Effect, Layer, Ref, Schedule } from "effect"
@@ -14,20 +15,24 @@ import {
 export type AudioDirection = "inbound" | "outbound"
 export type RecordingFinalizeReason = "session-end" | "provider-failure" | "disconnect-timeout"
 
+export type SessionAudioStoreServiceError = SessionAudioStoreError | PlatformError
+
 export interface SessionAudioStoreService {
-  readonly initializeSession: (sessionId: string) => Effect.Effect<void, unknown>
+  readonly initializeSession: (
+    sessionId: string
+  ) => Effect.Effect<void, SessionAudioStoreServiceError>
   readonly appendInboundAudio: (
     sessionId: string,
     base64Audio: string
-  ) => Effect.Effect<void, unknown>
+  ) => Effect.Effect<void, SessionAudioStoreServiceError>
   readonly appendOutboundAudio: (
     sessionId: string,
     base64Audio: string
-  ) => Effect.Effect<void, unknown>
+  ) => Effect.Effect<void, SessionAudioStoreServiceError>
   readonly finalizeSession: (
     sessionId: string,
     reason: RecordingFinalizeReason
-  ) => Effect.Effect<void, unknown>
+  ) => Effect.Effect<void, SessionAudioStoreServiceError>
 }
 
 export class SessionAudioStore extends Context.Tag("SessionAudioStore")<
@@ -165,7 +170,7 @@ function appendAudioChunk(
   sessionId: string,
   direction: AudioDirection,
   base64Audio: string
-): Effect.Effect<void, unknown> {
+): Effect.Effect<void, SessionAudioStoreServiceError> {
   return Effect.gen(function* () {
     const state = yield* Ref.get(sessionsRef).pipe(
       Effect.map((sessions) => sessions.get(sessionId))
@@ -274,7 +279,7 @@ function finalizeDirection(
   fileSystem: FileSystem.FileSystem,
   state: SessionRecordingState,
   direction: AudioDirection
-): Effect.Effect<boolean, unknown> {
+): Effect.Effect<boolean, PlatformError> {
   const target = direction === "inbound" ? state.inbound : state.outbound
 
   return Effect.gen(function* () {
@@ -291,7 +296,10 @@ function removeFileIfPresent(
   fileSystem: FileSystem.FileSystem,
   filePath: string
 ): Effect.Effect<void, never> {
-  return fileSystem.remove(filePath, { force: true }).pipe(Effect.catchAll(() => Effect.void))
+  return fileSystem.remove(filePath, { force: true }).pipe(
+    Effect.catchTag("SystemError", () => Effect.void),
+    Effect.catchTag("BadArgument", () => Effect.void)
+  )
 }
 
 function ensurePathOutsidePublic(
@@ -322,7 +330,7 @@ function writeMetadata(
     readonly inboundFinalized: boolean
     readonly outboundFinalized: boolean
   } | null
-): Effect.Effect<void, unknown> {
+): Effect.Effect<void, PlatformError> {
   const payload = {
     sessionId: state.sessionId,
     safeSessionKey: state.safeSessionKey,
